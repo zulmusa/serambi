@@ -238,6 +238,33 @@ panel tells you when a new build is available.
 
 ---
 
+## macOS app
+
+A real `.app` for the desk: own Dock icon, own window and menu bar, no browser
+chrome. 980 KB, built from `native/` with the Xcode command line tools — no
+Xcode project, no signing identity required.
+
+```bash
+cd native
+./build.sh                 # compiles, ad-hoc signs, installs to /Applications
+./build.sh --no-install    # leaves ./build/Serambi.app instead
+```
+
+On first launch it opens the panel; if the panel is not running it starts it.
+The address is not baked in — **Serambi ▸ Set Server Address… (⌘,)** to point it
+at a loopback port or at a tailnet name for a panel elsewhere. It is stored in
+your preferences, so the next launch remembers.
+
+Two details worth knowing:
+
+- The build declares `NSAllowsArbitraryLoads`, because the panel is served over
+  plain HTTP on loopback or a tailnet. Without it, WKWebView silently refuses to
+  load, and the app looks broken with no error.
+- It only starts a server for a **loopback** address. Point it at a tailnet name
+  and it treats the panel as somebody else's process, exactly as it should.
+
+---
+
 ## Security, plainly
 
 This panel can read every session, submit prompts, and answer the approval card
@@ -267,6 +294,7 @@ scripts/smoke-test.sh   serving + auth-gate checks
 scripts/healthcheck.py  restarts a wedged tunnel
 templates/              launch agents, rendered with your paths
 android/                the tablet shell
+native/                 the macOS app (Swift, no Xcode project)
 docs/                   remote access, architecture
 ```
 

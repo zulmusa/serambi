@@ -19,6 +19,7 @@ the submitted prompt.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import queue
@@ -139,6 +140,9 @@ PANEL_TOKEN = ""
 PAIR_TTL = 900
 _PAIR = {"code": "", "expires": 0.0}
 _PAIR_LOCK = threading.Lock()
+# A 6-digit code is 900k guesses wide and lives for 15 minutes: without a
+# lockout a client on the same network could exhaust it well inside the window.
+_PAIR_FAIL = {"count": 0, "until": 0.0}
 
 
 def mint_pair_code() -> dict:
@@ -151,13 +155,24 @@ def mint_pair_code() -> dict:
 
 def redeem_pair_code(code: str) -> bool:
     with _PAIR_LOCK:
+        now = time.time()
+        if now < _PAIR_FAIL["until"]:
+            return False            # still backing off after bad guesses
         ok = (bool(_PAIR["code"])
               and secrets.compare_digest(code or "", _PAIR["code"])
-              and time.time() < _PAIR["expires"])
+              and now < _PAIR["expires"])
         if ok:                      # single use: a code cannot be replayed
             _PAIR["code"] = ""
             _PAIR["expires"] = 0.0
-        return ok
+            _PAIR_FAIL["count"] = 0
+            _PAIR_FAIL["until"] = 0.0
+            return True
+        if code:                    # a real attempt, not a stray request
+            _PAIR_FAIL["count"] += 1
+            if _PAIR_FAIL["count"] >= 5:
+                wait = min(300.0, 10.0 * (2 ** (_PAIR_FAIL["count"] - 5)))
+                _PAIR_FAIL["until"] = now + wait
+        return False
 
 LAST_SEEN = time.time()
 _OPEN_STREAMS = 0
@@ -658,9 +673,10 @@ class Handler(BaseHTTPRequestHandler):
         return redeem_pair_code(value)
 
     def _login_page(self, error: str = "") -> None:
-        msg = ('<p class=err>' + error + '</p>' if error
+        token_path = html.escape(os.path.join(DATA_DIR, ".access-token"))
+        msg = ('<p class=err>' + html.escape(error) + '</p>' if error
                else '<p>On the Mac run <code>serambi --pair</code> for a 6-digit code.<br>'
-                    'Or use the token in <code>~/.hermes/chat-ui/.access-token</code></p>')
+                    'Or use the token in <code>' + token_path + '</code></p>')
         body = ("""<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Serambi</title>

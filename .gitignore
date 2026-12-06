@@ -20,6 +20,8 @@ out/
 android/out/
 android/build/
 android/res.zip
+native/build/
+*.app
 
 # python
 __pycache__/

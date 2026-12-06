@@ -71,6 +71,22 @@ BINARY_SUFFIX = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".jar", ".zip", ".woff
 
 def tracked(staged_only: bool, all_files: bool):
     if all_files:
+        # "Everything that could ever be committed": tracked files plus untracked
+        # files that are not gitignored. Walking the disk instead reports
+        # config.env and logs, which cannot be committed, and drowns the real
+        # findings — a sweep has to be quiet when the repo is clean.
+        try:
+            out = subprocess.run(
+                ["git", "-C", ROOT, "ls-files", "--cached", "--others",
+                 "--exclude-standard"],
+                capture_output=True, text=True, check=True).stdout
+            for line in out.splitlines():
+                rel = line.strip()
+                if rel and os.path.isfile(os.path.join(ROOT, rel)):
+                    yield rel
+            return
+        except Exception:
+            pass
         for dirpath, dirnames, filenames in os.walk(ROOT):
             dirnames[:] = [d for d in dirnames
                            if d not in (".git", "build", "out", "node_modules", "__pycache__")]
