@@ -114,12 +114,12 @@ say "== java"
 "$JAVAC" -source 17 -target 17 -nowarn \
   -classpath "$PLATFORM_JAR" \
   -d build/classes \
-  src/dev/awangchat/app/MainActivity.java
+  src/dev/serambi/app/MainActivity.java
 
 say "== dex (d8)"
 "$BT/d8" --lib "$PLATFORM_JAR" --min-api $MIN_SDK \
   --output build/dex \
-  build/classes/dev/awangchat/app/*.class
+  build/classes/dev/serambi/app/*.class
 
 say "== package"
 cp build/base.apk build/app.apk

@@ -761,7 +761,11 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             self.wfile.write(body)
             return
         if path == "/Serambi.apk":
-            apk = os.path.join(HOME, "awang-app", "out", "Serambi.apk")
+            # Default to the APK this checkout builds. SERAMBI_APK lets a release
+            # download be served instead, and keeps the path out of the code.
+            apk = os.path.expanduser(
+                os.environ.get("SERAMBI_APK")
+                or os.path.join(APP_DIR, "android", "out", "Serambi.apk"))
             if not os.path.isfile(apk):
                 self._json({"error": "not built"}, 404)
                 return
