@@ -131,6 +131,13 @@ if [ -f "$DATA/.access-token" ]; then
   say "  ✓ existing access token kept (paired devices stay paired)"
 fi
 
+# Git hooks are not cloned, so a fresh checkout has no privacy gate until this
+# runs. Point the repo at .githooks so no commit can leak a path or a token.
+if [ -d "$SELF/.git" ] && [ -d "$SELF/.githooks" ]; then
+  git -C "$SELF" config --local core.hooksPath .githooks 2>/dev/null \
+    && say "  ✓ privacy gate wired (core.hooksPath = .githooks)"
+fi
+
 # ---------------------------------------------------------------- 4. agents
 say ""
 say "[4/5] Launch agents"
