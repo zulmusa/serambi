@@ -1,0 +1,1162 @@
+#!/usr/bin/env python3
+"""Serambi — gateway-backed chat surface with reply-to-bubble and TRUE overlay.
+
+Why this exists: the first version spawned `hermes chat` per turn, so its turns
+belonged to its own process and a turn running elsewhere was invisible. This one
+drives the Hermes gateway WebSocket (the same backend the desktop uses), so:
+
+  * the session list IS the real Hermes session list (desktop sessions included)
+  * opening a session renders its real transcript from the owner's snapshot
+  * subscribing to a session receives its LIVE frames even when the turn was
+    started by another window — or by the desktop app itself
+  * any number of viewers can watch one running turn at once
+
+Transport: one persistent `connect_gateway()` client on a private asyncio loop,
+with a fan-out of per-subscriber queues so HTTP/SSE handlers can each follow the
+same frames. Reply-to-bubble is a UI construct: the quoted text is prefixed to
+the submitted prompt.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import queue
+import secrets
+import sys
+import threading
+import time
+import traceback
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+HOME = os.path.expanduser("~")
+
+# The code lives where it was cloned; the data lives in a directory the user
+# owns. Keeping them apart is what makes this installable on another machine:
+# nothing here may name a specific user or checkout.
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_PATH = os.path.join(APP_DIR, "app_gw.html")
+
+
+def _data_dir() -> str:
+    raw = os.environ.get("SERAMBI_HOME") or os.path.join(HOME, ".serambi")
+    path = os.path.expanduser(raw)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except Exception:
+        pass
+    return path
+
+
+DATA_DIR = _data_dir()
+
+# Where the Hermes install keeps its state. Overridable for a non-standard
+# install; the gateway client is imported from the venv that runs this file.
+HERMES_DIR = os.path.expanduser(os.environ.get("HERMES_HOME")
+                                or os.path.join(HOME, ".hermes"))
+HERMES_HOME = os.path.join(HERMES_DIR, "hermes-agent")
+STATE_DB = os.path.expanduser(os.environ.get("SERAMBI_STATE_DB")
+                              or os.path.join(HERMES_DIR, "state.db"))
+BLOCKS_DIR = os.path.expanduser(
+    os.environ.get("SERAMBI_BLOCKS_DIR")
+    or os.path.join(HERMES_DIR, "plugin-data", "hermes-genui", "blocks"))
+
+PORT = int(os.environ.get("SERAMBI_PORT") or os.environ.get("CHAT_UI_PORT") or "8791")
+HOST = os.environ.get("SERAMBI_HOST") or os.environ.get("CHAT_UI_HOST") or "127.0.0.1"
+MAX_QUOTE = 2000
+SUB_QUEUE_MAX = 20000
+
+# Inline-able media. A transcript says "MEDIA:/path/to/file"; the panel must be
+# able to serve that path or the bubble is just a line of text.
+MEDIA_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+    ".bmp": "image/bmp", ".heic": "image/heic", ".avif": "image/avif",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg", ".pdf": "application/pdf",
+}
+MEDIA_MAX_BYTES = 200 * 1024 * 1024
+
+# The panel is an on-demand app: nothing should hold a process (and a gateway
+# websocket) open while nobody is looking at it. The server exits itself once
+# this many seconds pass with no request and no open stream. While a tab is
+# open the 3s poll keeps it alive; close the window and it winds down.
+# The panel is now published on the tailnet, so it must be reachable when you
+# are away from home — an idle exit makes "open the app from anywhere" fail with
+# no way to wake it remotely. 0 disables the reaper; set a positive number of
+# seconds only if you want the on-demand behaviour back.
+IDLE_EXIT_S = int(os.environ.get("SERAMBI_IDLE_EXIT_S", "0"))
+
+# -- access control -------------------------------------------------------
+# This panel can read every session, send prompts and answer approval cards, so
+# a non-loopback client must present a token. Requests from the Mac itself are
+# trusted; the token only gates the network.
+TOKEN_PATH = os.path.join(DATA_DIR, ".access-token")
+COOKIE_NAME = "awang_token"
+COOKIE_MAX_AGE = 60 * 60 * 24 * 30
+
+
+def load_token() -> str:
+    tok = os.environ.get("CHAT_UI_TOKEN", "").strip()
+    if tok:
+        return tok
+    try:
+        with open(TOKEN_PATH) as fh:
+            return fh.read().strip()
+    except Exception:
+        return ""
+
+
+def ensure_token() -> str:
+    tok = load_token()
+    if tok:
+        return tok
+    tok = secrets.token_urlsafe(18)
+    try:
+        fd = os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(tok + "\n")
+    except Exception:
+        pass
+    return tok
+
+
+def set_panel_token() -> str:
+    """Populate the module-level gate value; called once from main()."""
+    global PANEL_TOKEN
+    PANEL_TOKEN = ensure_token()
+    return PANEL_TOKEN
+
+
+# Filled by set_panel_token(). Empty means "no network access is possible".
+PANEL_TOKEN = ""
+
+# Short-lived single-use code, so a tablet can pair without typing a 24-char
+# token. Minted on demand from the Mac (POST /api/pair, loopback only).
+PAIR_TTL = 900
+_PAIR = {"code": "", "expires": 0.0}
+_PAIR_LOCK = threading.Lock()
+
+
+def mint_pair_code() -> dict:
+    code = str(secrets.randbelow(900000) + 100000)
+    with _PAIR_LOCK:
+        _PAIR["code"] = code
+        _PAIR["expires"] = time.time() + PAIR_TTL
+    return {"code": code, "expires_in": PAIR_TTL}
+
+
+def redeem_pair_code(code: str) -> bool:
+    with _PAIR_LOCK:
+        ok = (bool(_PAIR["code"])
+              and secrets.compare_digest(code or "", _PAIR["code"])
+              and time.time() < _PAIR["expires"])
+        if ok:                      # single use: a code cannot be replayed
+            _PAIR["code"] = ""
+            _PAIR["expires"] = 0.0
+        return ok
+
+LAST_SEEN = time.time()
+_OPEN_STREAMS = 0
+_stream_lock = threading.Lock()
+
+
+def touch() -> None:
+    global LAST_SEEN
+    LAST_SEEN = time.time()
+
+
+def stream_opened() -> None:
+    global _OPEN_STREAMS
+    with _stream_lock:
+        _OPEN_STREAMS += 1
+    touch()
+
+
+def stream_closed() -> None:
+    global _OPEN_STREAMS
+    with _stream_lock:
+        _OPEN_STREAMS = max(0, _OPEN_STREAMS - 1)
+    touch()
+
+
+def idle_reaper() -> None:
+    """Exit when the app has been closed for IDLE_EXIT_S (disabled at 0)."""
+    if IDLE_EXIT_S <= 0:
+        return
+    while True:
+        time.sleep(30)
+        if _OPEN_STREAMS > 0:
+            continue
+        idle = time.time() - LAST_SEEN
+        if idle >= IDLE_EXIT_S:
+            sys.stderr.write(f"[chat-ui-gw] idle {int(idle)}s — exiting\n")
+            try:
+                BRIDGE.stop()
+            except Exception:
+                pass
+            sys.stderr.flush()
+            os._exit(0)
+
+# hermes-genui writes one JSON array per rendered block set.
+# BLOCKS_DIR is defined with the other paths at the top of the file.
+
+sys.path.insert(0, HERMES_HOME)
+
+
+def log_crash(exc_type, exc, tb) -> None:
+    try:
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        with open(os.path.join(DATA_DIR, "crash.log"), "a") as fh:
+            fh.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{text}")
+    except Exception:
+        pass
+    try:
+        sys.__stderr__.write(text)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------- gateway bridge
+class Bridge:
+    """Owns the one gateway client; fans frames out to any number of readers."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.client = None
+        self.subs: dict = {}
+        self.subs_lock = threading.Lock()
+        self.attached: set = set()
+        self.attach_lock = threading.Lock()
+        self.ready = threading.Event()
+        self.last_error = None
+        self.thread = threading.Thread(target=self._run, name="gateway-bridge", daemon=True)
+
+    # -- lifecycle
+    def start(self) -> None:
+        self.thread.start()
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        while True:
+            try:
+                self.loop.run_until_complete(self._serve())
+            except Exception as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                log_crash(type(exc), exc, exc.__traceback__)
+            self.ready.clear()
+            self.client = None
+            with self.attach_lock:
+                # A fresh client holds no subscriptions; every session must be
+                # resumed again before its frames flow to us.
+                self.attached.clear()
+            self._fail_all(f"gateway connection lost: {self.last_error}")
+            time.sleep(2.0)
+
+    async def _serve(self) -> None:
+        from hermes_cli.gateway_client import connect_gateway
+
+        async with connect_gateway() as client:
+            self.client = client
+            self.ready.set()
+            sys.stderr.write("[chat-ui-gw] gateway attached\n")
+            sys.stderr.flush()
+            while True:
+                ev = await client.events.get()
+                if isinstance(ev, Exception):
+                    raise RuntimeError(f"event stream error: {ev}")
+                params = ev.get("params") or {}
+                sid = params.get("session_id")
+                if not sid:
+                    continue
+                self._fanout(sid, {
+                    "kind": params.get("type"),
+                    "payload": params.get("payload") or {},
+                    "admission": params.get("admission_id"),
+                    "generation": params.get("execution_generation"),
+                })
+
+    # -- subscriptions
+    def subscribe(self, sid: str) -> "queue.Queue":
+        q: queue.Queue = queue.Queue(maxsize=SUB_QUEUE_MAX)
+        with self.subs_lock:
+            self.subs.setdefault(sid, set()).add(q)
+        return q
+
+    def unsubscribe(self, sid: str, q) -> None:
+        with self.subs_lock:
+            bucket = self.subs.get(sid)
+            if bucket is not None:
+                bucket.discard(q)
+                if not bucket:
+                    self.subs.pop(sid, None)
+
+    def _fanout(self, sid: str, frame: dict) -> None:
+        with self.subs_lock:
+            targets = list(self.subs.get(sid) or ())
+        for q in targets:
+            try:
+                q.put_nowait(frame)
+            except queue.Full:
+                pass
+
+    def _fail_all(self, reason: str) -> None:
+        with self.subs_lock:
+            targets = [q for bucket in self.subs.values() for q in bucket]
+        for q in targets:
+            try:
+                q.put_nowait({"kind": "bridge.error", "payload": {"error": reason}})
+            except queue.Full:
+                pass
+
+    # -- calls
+    def ensure_session(self, sid: str) -> None:
+        """A gateway client receives frames ONLY for sessions it has resumed.
+
+        Listening alone gets you an empty queue, which is precisely why the old
+        panel could not see a turn it did not start.
+        """
+        with self.attach_lock:
+            if sid in self.attached:
+                return
+        self.rpc("session.resume", session_id=sid, timeout=45)
+        with self.attach_lock:
+            self.attached.add(sid)
+
+    def rpc(self, method: str, timeout: float = 60.0, **params):
+        if not self.ready.wait(30):
+            raise RuntimeError(f"gateway not ready ({self.last_error or 'connecting'})")
+        fut = asyncio.run_coroutine_threadsafe(self.client.rpc(method, **params), self.loop)
+        return fut.result(timeout)
+
+
+BRIDGE = Bridge()
+
+
+# --------------------------------------------------------------------- helpers
+def build_prompt(text: str, quote: dict | None) -> str:
+    """Prefix the turn with the quoted bubble so 'it' has a referent."""
+    if not quote or not (quote.get("text") or "").strip():
+        return text
+    who = "your reply" if quote.get("role") == "assistant" else "my earlier message"
+    body = (quote["text"] or "").strip()
+    if len(body) > MAX_QUOTE:
+        body = body[:MAX_QUOTE].rstrip() + " …"
+    quoted = "\n".join("> " + ln if ln.strip() else ">" for ln in body.splitlines())
+    stamp = quote.get("at") or ""
+    head = f"[Replying to {who}" + (f" at {stamp}" if stamp else "") + "]"
+    if quote.get("partial"):
+        head = head[:-1] + ", quoted excerpt]"
+    return f"{head}\n{quoted}\n\n{text}"
+
+
+def rows_to_messages(rows) -> list:
+    """Gateway transcript rows -> the flat bubbles the UI paints."""
+    out = []
+    for r in rows or []:
+        if r.get("role") not in ("user", "assistant"):
+            continue
+        content = r.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        meta = r.get("display_metadata")
+        if isinstance(meta, dict) and meta.get("model_only"):
+            continue
+        ts = r.get("timestamp")
+        out.append({
+            "id": r.get("message_uid") or r.get("row_id") or str(uuid.uuid4())[:10],
+            "role": r["role"],
+            "text": content,
+            "ts": ts,
+            "at": time.strftime("%H:%M", time.localtime(float(ts))) if ts else "",
+        })
+    return out
+
+
+def build_id() -> str:
+    """Fingerprint of the served UI so a running page can notice new code.
+
+    Without this a tablet keeps executing the page it loaded hours ago: a CSS
+    or renderer change ships on disk and the user sees nothing until they force
+    the app closed. Cheap stat, no caching needed.
+    """
+    try:
+        st = os.stat(APP_PATH)
+        return f"{int(st.st_mtime)}-{st.st_size}"
+    except Exception:
+        return "0"
+
+
+def session_signature(session_id: str):
+    """Cheap change signal: does this session have new transcript rows?
+
+    A session's turns can be driven by another surface (the desktop app, the
+    CLI, a cron run) whose events never reach this gateway connection, so the
+    panel has no way to know something changed. Counting rows is the cheapest
+    honest answer.
+    """
+    path = STATE_DB
+    import sqlite3
+
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=4)
+    try:
+        row = con.execute(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM messages "
+            "WHERE session_id = ? AND role IN ('user', 'assistant') "
+            "AND COALESCE(content, '') <> ''",
+            (session_id,),
+        ).fetchone()
+        return {"count": row[0], "last": row[1]}
+    finally:
+        con.close()
+
+
+def session_history(session_id: str, limit: int = 4000) -> list:
+    """The whole transcript, straight from state.db.
+
+    The gateway's session.open returns a context-window slice (~250 rows on a
+    long session), so a panel fed only by it silently shows a fraction of the
+    conversation. state.db has every persisted message.
+    """
+    path = STATE_DB
+    import sqlite3
+
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=6)
+    try:
+        rows = con.execute(
+            "SELECT id, role, content, timestamp FROM messages "
+            "WHERE session_id = ? AND role IN ('user', 'assistant') "
+            "AND COALESCE(content, '') <> '' "
+            "ORDER BY id DESC LIMIT ?",
+            (session_id, limit),
+        ).fetchall()
+    finally:
+        con.close()
+
+    out = []
+    for rid, role, content, ts in reversed(rows):
+        out.append({
+            "id": f"m{rid}",
+            "role": role,
+            "text": content or "",
+            "at": time.strftime("%H:%M", time.localtime(float(ts))) if ts else "",
+        })
+    return out
+
+
+def db_sessions(limit: int = 300, cron_limit: int = 40) -> list:
+    """Every non-archived session, straight from state.db.
+
+    `session.list` hides rows whose ending was untidy and appears to window by
+    recency/state, which made perfectly resumable sessions (e.g. an orphan-reaped
+    one) unfindable in the sidebar. The store has no such opinion.
+
+    Cron runs are capped separately: they outnumber real conversations by an
+    order of magnitude (341 vs 10 at the time of writing) and a single shared
+    LIMIT silently pushed months-old conversations out of the list.
+    """
+    import sqlite3
+
+    path = STATE_DB
+    out = []
+    base = """
+        SELECT s.id, COALESCE(s.title,'') AS title, COALESCE(s.source,'') AS source,
+               COALESCE(c.n,0) AS message_count,
+               COALESCE(s.started_at,0) AS started_at,
+               COALESCE(s.last_activity_at, s.started_at, 0) AS last_at,
+               COALESCE(s.cwd,'') AS cwd
+        FROM sessions s
+        -- sessions.message_count is a denormalised column that goes stale
+        -- (0 on a session with 45 real messages), so count the rows.
+        LEFT JOIN (
+            SELECT session_id, COUNT(*) AS n FROM messages
+            WHERE role IN ('user','assistant') AND COALESCE(content,'') <> ''
+            GROUP BY session_id
+        ) c ON c.session_id = s.id
+        WHERE COALESCE(s.archived,0)=0
+          -- Internal runs are not conversations: they are what made the list
+          -- unreadable. Same distinction INTERNAL_LISTING_SOURCES draws, plus
+          -- subagents.
+          AND s.source NOT IN ('oneshot','tool','kanban','subagent')
+          -- An empty session is not a conversation either. The gateway client
+          -- connection mints one per panel start (source 'acp', never titled,
+          -- never messaged), so a sidebar of "Untitled / 0 msg" rows is noise.
+          AND COALESCE(c.n,0) > 0
+          {extra}
+        ORDER BY COALESCE(s.last_activity_at, s.started_at, 0) DESC
+        LIMIT ?
+    """
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=4)
+        con.row_factory = sqlite3.Row
+        rows = list(con.execute(base.format(extra="AND s.source <> 'cron'"), (limit,)))
+        rows += list(con.execute(base.format(extra="AND s.source = 'cron'"), (cron_limit,)))
+        con.close()
+        for r in rows:
+            source = r["source"] or "cli"
+            out.append({
+                "id": r["id"],
+                "title": r["title"] or "(untitled)",
+                "source": source,
+                "count": r["message_count"],
+                "started_at": r["started_at"],
+                "last_active": r["last_at"],
+                "cwd": r["cwd"],
+                "running": False,
+                "group": "cron" if source == "cron" else "session",
+            })
+    except Exception as exc:
+        sys.stderr.write(f"[chat-ui-gw] db session list failed: {exc}\n")
+    return out
+
+
+def tool_preview(name: str, args) -> str:
+    """Human-readable argument line for a tool call, as the CLI prints it."""
+    try:
+        from agent.display import build_tool_preview
+
+        return build_tool_preview(name, args or {}, max_len=90) or ""
+    except Exception:
+        try:
+            return json.dumps(args or {}, default=str)[:90]
+        except Exception:
+            return ""
+
+
+def tool_emoji(name: str) -> str:
+    try:
+        from agent.display import get_tool_emoji
+
+        return get_tool_emoji(name)
+    except Exception:
+        return "•"
+
+
+def safe_media(path: str):
+    """Resolve a MEDIA: target, refusing anything outside $HOME or not inline-able."""
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        return None
+    home = os.path.realpath(HOME)
+    if not (real == home or real.startswith(home + os.sep)):
+        return None                      # never serve outside the user's home
+    if not os.path.isfile(real):
+        return None
+    if os.path.splitext(real)[1].lower() not in MEDIA_TYPES:
+        return None
+    try:
+        if os.path.getsize(real) > MEDIA_MAX_BYTES:
+            return None
+    except Exception:
+        return None
+    return real
+
+
+def read_blocks(block_id: str):
+    """One genui block set by id. Ids are hex; nothing else is ever resolvable."""
+    import re
+
+    if not re.fullmatch(r"[0-9a-fA-F]{4,32}", block_id or ""):
+        return None
+    path = os.path.join(BLOCKS_DIR, block_id.lower() + ".json")
+    try:
+        real = os.path.realpath(path)
+        if not real.startswith(os.path.realpath(BLOCKS_DIR) + os.sep):
+            return None
+        with open(real) as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def brief_prompt(p: dict) -> dict:
+    """A pending approval/clarify, flattened for the UI."""
+    kind = "clarify" if str(p.get("kind") or "").lower() == "clarify" else "approval"
+    return {
+        "kind": kind,
+        "prompt_id": p.get("prompt_id"),
+        "question": p.get("question") or p.get("description") or "Approval required",
+        "command": p.get("command") or "",
+        "choices": p.get("choices") or (["once", "session", "always", "deny"] if kind == "approval" else []),
+        "generation": p.get("execution_generation"),
+    }
+
+
+def snapshot_brief(snap: dict) -> dict:
+    return {
+        "session_id": snap.get("stored_session_id") or snap.get("session_id"),
+        "running": bool(snap.get("running")),
+        "pending": len(snap.get("pending") or []),
+        "prompts": [brief_prompt(p) for p in (snap.get("prompts") or []) if p.get("prompt_id")],
+        "messages": rows_to_messages(snap.get("messages")),
+    }
+
+
+# ------------------------------------------------------------------------ http
+class Handler(BaseHTTPRequestHandler):
+    server_version = "AwangChatGW/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[chat-ui-gw] " + (fmt % args) + "\n")
+
+    # -- plumbing
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except Exception:
+            return {}
+
+    # -- access control
+    def _is_local(self) -> bool:
+        # A reverse proxy in front (tailscale serve) connects from 127.0.0.1, so
+        # trusting the socket address would silently exempt every tailnet device
+        # from the token gate. If the request was forwarded, it is not local.
+        if self.headers.get("X-Forwarded-For"):
+            return False
+        try:
+            return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        except Exception:
+            return False
+
+    def _cookie_token(self) -> str:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE_NAME:
+                return v
+        return ""
+
+    def _authorized(self) -> bool:
+        if self._is_local():
+            return True          # the Mac itself is trusted
+        if not PANEL_TOKEN:
+            return False         # no token configured: nobody off-box gets in
+        got = self._cookie_token()
+        return bool(got) and secrets.compare_digest(got, PANEL_TOKEN)
+
+    def _grant(self, value: str) -> bool:
+        """Accept the long-lived token or a live pairing code."""
+        if not value:
+            return False
+        if PANEL_TOKEN and secrets.compare_digest(value, PANEL_TOKEN):
+            return True
+        return redeem_pair_code(value)
+
+    def _login_page(self, error: str = "") -> None:
+        msg = ('<p class=err>' + error + '</p>' if error
+               else '<p>On the Mac run <code>serambi --pair</code> for a 6-digit code.<br>'
+                    'Or use the token in <code>~/.hermes/chat-ui/.access-token</code></p>')
+        body = ("""<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Serambi</title>
+<style>body{font:15px -apple-system,system-ui;display:grid;place-items:center;height:100vh;margin:0;background:#111;color:#eee}
+form{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+input{padding:11px 13px;border-radius:10px;border:1px solid #444;background:#1b1b1b;color:#eee;font:inherit;width:min(70vw,300px)}
+button{padding:11px 18px;border-radius:10px;border:0;background:#4f7cff;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+p{opacity:.55;font-size:13px;max-width:430px;text-align:center;line-height:1.5}
+p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
+<h3>Serambi</h3>
+<form method=get action=/><input name=t placeholder="pairing code or access token" autocomplete=off autocapitalize=off spellcheck=false autofocus><button>Unlock</button></form>
+""" + msg).encode()
+        self.send_response(401)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _sse_open(self):
+        # HTTP/1.1 with no Content-Length means the reader never sees EOF unless
+        # the connection closes — which left the Send button disabled after the
+        # turn had already finished. Close as soon as the pump returns.
+        self.close_connection = True
+        self._is_sse = True
+        stream_opened()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+    def finish(self):
+        # A live stream means a viewer is watching: never let the reaper fire.
+        try:
+            if getattr(self, "_is_sse", False):
+                self._is_sse = False
+                stream_closed()
+        except Exception:
+            pass
+        try:
+            super().finish()
+        except Exception:
+            pass
+
+    def _sse(self, obj) -> None:
+        self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
+        self.wfile.flush()
+
+    # -- GET
+    def do_GET(self):
+        touch()
+        url = urlparse(self.path)
+        path = url.path
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        # Liveness must be readable without a credential: the native shell probes
+        # it before loading, and behind the auth gate it answers 401 — which the
+        # app cannot tell apart from "server asleep". No data is exposed.
+        if path == "/api/health":
+            self._json({"ready": BRIDGE.ready.is_set(), "build": build_id()})
+            return
+        # A token or pairing code in the URL is traded for a cookie and stripped
+        # from the address bar, so it does not linger in history or screenshots.
+        tok = (parse_qs(url.query).get("t") or [""])[0]
+        if tok and not self._is_local() and self._grant(tok):
+            self.send_response(303)
+            self.send_header("Location", path or "/")
+            self.send_header("Set-Cookie",
+                             f"{COOKIE_NAME}={PANEL_TOKEN}; Path=/; "
+                             f"Max-Age={COOKIE_MAX_AGE}; SameSite=Lax; HttpOnly")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if not self._authorized():
+            # A rejected code must SAY so: silently re-rendering the same page is
+            # indistinguishable from the button doing nothing.
+            self._login_page(
+                "That code was wrong, already used, or older than 15 minutes. "
+                "Run <code>serambi --pair</code> on the Mac for a new one."
+                if tok else "")
+            return
+        if path == "/":
+            try:
+                with open(APP_PATH, "rb") as fh:
+                    body = fh.read()
+            except Exception as exc:
+                self._json({"error": f"app_gw.html missing: {exc}"}, 500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/Serambi.apk":
+            apk = os.path.join(HOME, "awang-app", "out", "Serambi.apk")
+            if not os.path.isfile(apk):
+                self._json({"error": "not built"}, 404)
+                return
+            with open(apk, "rb") as fh:
+                body = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Disposition", 'attachment; filename="Serambi.apk"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/manifest.webmanifest", "/sw.js") or path.startswith("/icons/"):
+            # Static assets for "Add to Home Screen". Confined to BASE.
+            full = os.path.realpath(os.path.join(APP_DIR, path.lstrip("/")))
+            if not full.startswith(os.path.realpath(APP_DIR) + os.sep) or not os.path.isfile(full):
+                self._json({"error": "not found"}, 404)
+                return
+            ctype = {".png": "image/png", ".webmanifest": "application/manifest+json",
+                     ".js": "application/javascript"}.get(
+                         os.path.splitext(full)[1].lower(), "application/octet-stream")
+            with open(full, "rb") as fh:
+                body = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/api/sig":
+            q = parse_qs(urlparse(self.path).query)
+            sid = (q.get("session") or [""])[0]
+            if not sid:
+                self._json({"error": "session required"}, 400)
+                return
+            try:
+                self._json(dict(session_signature(sid), session_id=sid,
+                                build=build_id()))
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+            return
+        if path == "/api/blocks":
+            q = parse_qs(urlparse(self.path).query)
+            bid = (q.get("id") or [""])[0]
+            data = read_blocks(bid)
+            if data is None:
+                self._json({"error": "no such block"}, 404)
+                return
+            self._json({"id": bid, "blocks": data})
+            return
+        if path == "/api/media":
+            q = parse_qs(urlparse(self.path).query)
+            target = (q.get("path") or [""])[0]
+            real = safe_media(target)
+            if not real:
+                self._json({"error": "not allowed"}, 403)
+                return
+            try:
+                size = os.path.getsize(real)
+                fh = open(real, "rb")
+            except Exception as exc:
+                self._json({"error": str(exc)}, 404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", MEDIA_TYPES[os.path.splitext(real)[1].lower()])
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "private, max-age=600")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                fh.close()
+            return
+        if path == "/api/sessions":
+            rows = db_sessions()
+            live = {}
+            try:
+                res = BRIDGE.rpc("session.list", limit=200, include_hidden=True)
+                for s in (res or {}).get("sessions") or []:
+                    sid = s.get("session_id") or s.get("id")
+                    if sid:
+                        live[sid] = s
+            except Exception as exc:
+                # The DB list stands on its own; the gateway adds only live state.
+                sys.stderr.write(f"[chat-ui-gw] live session list failed: {exc}\n")
+            seen = set()
+            for r in rows:
+                g = live.get(r["id"]) or {}
+                r["running"] = bool(g.get("running"))
+                seen.add(r["id"])
+            for sid, s in live.items():
+                if sid in seen:
+                    continue
+                rows.append({
+                    "id": sid,
+                    "title": s.get("title") or "(untitled)",
+                    "source": s.get("source") or "",
+                    "count": s.get("message_count") or 0,
+                    "running": bool(s.get("running")),
+                    "started_at": s.get("started_at"),
+                    "last_active": s.get("last_active") or s.get("started_at"),
+                    "cwd": "",
+                })
+            self._json({"sessions": rows})
+            return
+        if path == "/api/stream":
+            self._handle_stream(parse_qs(urlparse(self.path).query))
+            return
+        self._json({"error": "not found"}, 404)
+
+    # -- POST
+    def do_POST(self):
+        touch()
+        path = urlparse(self.path).path
+        # Trading a pairing code for the long-lived token happens BEFORE the
+        # auth gate: the code itself is the credential, and the native shell
+        # stores the token so it never has to ask again.
+        if path == "/api/pair/redeem":
+            body = self._read_json()
+            code = str(body.get("code") or "").strip()
+            if redeem_pair_code(code):
+                self._json({"token": PANEL_TOKEN})
+            else:
+                self._json({"error": "invalid or expired code"}, 401)
+            return
+        if not self._authorized():
+            self._json({"error": "unauthorized"}, 401)
+            return
+        if path == "/api/pair":
+            if not self._is_local():
+                self._json({"error": "loopback only"}, 403)
+                return
+            self._json(mint_pair_code())
+            return
+        if path == "/api/open":
+            body = self._read_json()
+            sid = body.get("session_id")
+            if not sid:
+                self._json({"error": "session_id required"}, 400)
+                return
+            try:
+                snap = BRIDGE.rpc("session.resume", session_id=sid)
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 502)
+                return
+            brief = snapshot_brief(snap)
+            brief["title"] = ((snap.get("info") or {}).get("title")
+                              if isinstance(snap.get("info"), dict) else None)
+            # session.resume hands back a context-window slice. When state.db
+            # holds more of the conversation, that is the truer transcript.
+            try:
+                hist = session_history(sid)
+                if len(hist) > len(brief.get("messages") or []):
+                    brief["messages"] = hist
+                    brief["history"] = "full"
+                else:
+                    brief["history"] = "snapshot"
+            except Exception:
+                brief["history"] = "snapshot"
+            self._json(brief)
+            return
+        if path == "/api/history":
+            q = parse_qs(urlparse(self.path).query)
+            sid = (q.get("session") or [""])[0]
+            if not sid:
+                self._json({"error": "session required"}, 400)
+                return
+            try:
+                self._json({"session_id": sid, "messages": session_history(sid)})
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+            return
+        if path == "/api/respond":
+            body = self._read_json()
+            sid = body.get("session_id")
+            pid = body.get("prompt_id")
+            kind = (body.get("kind") or "approval").strip().lower()
+            generation = body.get("generation") or body.get("execution_generation")
+            if not sid or not pid:
+                self._json({"error": "session_id and prompt_id required"}, 400)
+                return
+            try:
+                if kind == "clarify":
+                    res = BRIDGE.rpc("clarify.respond", session_id=sid,
+                                     execution_generation=generation, prompt_id=pid,
+                                     answer=str(body.get("answer") or ""))
+                else:
+                    res = BRIDGE.rpc("approval.respond", session_id=sid,
+                                     execution_generation=generation, prompt_id=pid,
+                                     choice=str(body.get("choice") or "once"))
+                self._json({"ok": True, "result": res})
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 502)
+            return
+        if path == "/api/send":
+            self._handle_send()
+            return
+        if path == "/api/interrupt":
+            body = self._read_json()
+            try:
+                BRIDGE.rpc("session.interrupt", session_id=body.get("session_id"),
+                           execution_generation=body.get("generation"))
+                self._json({"ok": True})
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 502)
+            return
+        self._json({"error": "not found"}, 404)
+
+    # -- live relay: any number of viewers, incl. this tab re-joining
+    def _handle_stream(self, qs):
+        sid = (qs.get("session") or [""])[0]
+        if not sid:
+            self._json({"error": "session required"}, 400)
+            return
+        sub = BRIDGE.subscribe(sid)
+        try:
+            BRIDGE.ensure_session(sid)   # subscribe on the gateway as well
+            self._sse_open()
+            self._sse({"event": "hello", "session": sid})
+            self._pump(sub, sid, None, None)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            try:
+                self._sse({"event": "error", "error": f"{type(exc).__name__}: {exc}"})
+            except Exception:
+                pass
+        finally:
+            BRIDGE.unsubscribe(sid, sub)
+
+    def _pump(self, sub, sid, admission, deadline_s):
+        """Relay frames until the turn settles. admission=None relays everything."""
+        deadline = time.time() + deadline_s if deadline_s else None
+        idle_pings = 0
+        while True:
+            if deadline and time.time() > deadline:
+                self._sse({"event": "timeout"})
+                return
+            try:
+                frame = sub.get(timeout=5)
+            except queue.Empty:
+                idle_pings += 1
+                if idle_pings % 6 == 0:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                continue
+            kind = frame.get("kind")
+            payload = frame.get("payload") or {}
+            own = frame.get("admission")
+            if kind == "bridge.error":
+                self._sse({"event": "error", "error": payload.get("error")})
+                return
+            if kind in ("approval.request", "clarify.request"):
+                # Session-blocking: it must reach EVERY viewer regardless of
+                # admission, or the turn stays wedged waiting for an answer.
+                self._sse({"event": "needs_input", **brief_prompt({
+                    **payload,
+                    "kind": "clarify" if kind == "clarify.request" else "approval",
+                    "execution_generation": frame.get("generation")
+                    or payload.get("execution_generation"),
+                })})
+                continue
+            if admission and own and own != admission:
+                continue          # another viewer's turn on the same session
+            if kind == "message.delta":
+                text = payload.get("text") or payload.get("delta") or payload.get("content") or ""
+                if text:
+                    self._sse({"event": "delta", "text": text, "admission": own})
+            elif kind == "message.complete":
+                text = payload.get("text") or payload.get("content") or ""
+                self._sse({"event": "done", "text": text, "admission": own,
+                           "status": payload.get("status")})
+                return
+            elif kind in ("reasoning.delta", "thinking.delta"):
+                text = payload.get("text") or ""
+                if text:
+                    self._sse({"event": "reasoning", "text": text})
+            elif kind == "agent.step":
+                self._sse({"event": "step", "n": payload.get("iteration")})
+            elif kind == "tool.generating":
+                self._sse({"event": "toolgen", "tool": payload.get("name") or "tool"})
+            elif kind in ("tool.start", "tool.complete"):
+                name = payload.get("tool_name") or payload.get("name") or "tool"
+                # `context` is the owner's own one-line summary ("echo hi"); prefer it.
+                preview = payload.get("context") or tool_preview(name, payload.get("args"))
+                self._sse({
+                    "event": "tool",
+                    "tool": name,
+                    "emoji": tool_emoji(name),
+                    "preview": preview or "",
+                    "id": payload.get("tool_call_id") or payload.get("tool_id") or "",
+                    "phase": "start" if kind == "tool.start" else "done",
+                    "ok": not bool(payload.get("is_error")),
+                })
+            elif kind in ("status.update", "notification.show"):
+                text = str(payload.get("text") or "").strip()
+                if text:
+                    self._sse({"event": "notice", "text": text})
+            elif kind == "session.replay_gap":
+                self._sse({"event": "gap"})
+                return
+
+    # -- send: subscribe FIRST, then submit, so no early delta is missed
+    def _handle_send(self):
+        body = self._read_json()
+        sid = body.get("session_id")
+        text = (body.get("text") or "").strip()
+        quote = body.get("quote") or None
+        if not sid or not text:
+            self._json({"error": "session_id and text required"}, 400)
+            return
+
+        sub = BRIDGE.subscribe(sid)
+        try:
+            prompt = build_prompt(text, quote)
+            BRIDGE.ensure_session(sid)   # frames only flow for resumed sessions
+            receipt = BRIDGE.rpc("prompt.submit", session_id=sid,
+                                 input_id=uuid.uuid4().hex, text=prompt)
+            admission = (receipt or {}).get("admission_id")
+            self._sse_open()
+            self._sse({"event": "start", "admission": admission, "sent": prompt})
+            self._pump(sub, sid, admission, 900)
+        except (BrokenPipeError, ConnectionResetError):
+            # Viewer gone: the turn still runs on the owner and lands in the session.
+            return
+        except Exception as exc:
+            try:
+                self._sse({"event": "error", "error": f"{type(exc).__name__}: {exc}"})
+            except Exception:
+                pass
+        finally:
+            BRIDGE.unsubscribe(sid, sub)
+
+
+class ChatServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+            return          # a viewer closed its SSE stream — normal, not a crash
+        log_crash(*sys.exc_info())
+
+
+def _announce_gateway() -> None:
+    if not BRIDGE.ready.wait(45):
+        sys.stderr.write(f"[chat-ui-gw] warning: gateway not attached yet ({BRIDGE.last_error})\n")
+        sys.stderr.flush()
+
+
+def local_ip() -> str:
+    """The address other devices on this LAN can reach."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("1.1.1.1", 80))     # no packets are sent for a UDP connect
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def main() -> None:
+    sys.excepthook = log_crash
+    threading.excepthook = lambda a: log_crash(a.exc_type, a.exc_value, a.exc_traceback)
+    # Bind before the gateway handshake: the port answering immediately beats a
+    # launcher timeout when the handshake is slow. Handlers 502 until ready.
+    srv = ChatServer((HOST, PORT), Handler)
+    threading.Thread(target=idle_reaper, daemon=True, name="idle-reaper").start()
+    set_panel_token()
+    lan = HOST not in ("127.0.0.1", "localhost", "::1")
+    print(f"Serambi (gateway) on http://{HOST}:{PORT} "
+          + (f"(exits after {IDLE_EXIT_S}s idle)" if IDLE_EXIT_S > 0 else "(stays up)"), flush=True)
+    if lan:
+        print(f"  network: http://{local_ip()}:{PORT}/  "
+              f"(token in {TOKEN_PATH})", flush=True)
+    BRIDGE.start()
+    threading.Thread(target=_announce_gateway, daemon=True, name="gw-announce").start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except BaseException as exc:
+        log_crash(type(exc), exc, exc.__traceback__)
+        raise
+
+
+if __name__ == "__main__":
+    main()

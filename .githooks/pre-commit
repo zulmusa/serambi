@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Pre-commit gate. Runs the privacy scan over what is actually being committed
+# and refuses the commit if anything personal would leave this machine.
+#
+# Installed by `git config core.hooksPath .githooks` (see docs/publishing.md).
+set -u
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || exit 0)
+exec /usr/bin/python3 "$ROOT/scripts/privacy_check.py" --staged

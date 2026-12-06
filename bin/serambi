@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Serambi — a self-hosted chat panel for Hermes Agent.
+#
+# Starts the panel server if it is not running, then opens it. Every path and
+# port comes from config.env (or the environment); nothing here names a user,
+# a machine or a checkout.
+#
+#   serambi              open it (remembers the last reachability mode)
+#   serambi --local      loopback only (default)
+#   serambi --lan        reachable on the local network (token required)
+#   serambi --pair       mint a single-use pairing code for a tablet
+#   serambi --stop       stop the server
+#   serambi --status     what is running, on which port, in which mode
+#   serambi --doctor     check the prerequisites and say what is missing
+set -u
+
+SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+CONFIG="${SERAMBI_CONFIG:-$SELF/config.env}"
+# shellcheck disable=SC1090
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+SERAMBI_HOME="${SERAMBI_HOME:-$HOME/.serambi}"
+SERAMBI_PORT="${SERAMBI_PORT:-8791}"
+SERAMBI_HOST="${SERAMBI_HOST:-127.0.0.1}"
+SERAMBI_IDLE_EXIT_S="${SERAMBI_IDLE_EXIT_S:-0}"
+
+mkdir -p "$SERAMBI_HOME" 2>/dev/null
+MODE_FILE="$SERAMBI_HOME/mode"
+TOKFILE="$SERAMBI_HOME/.access-token"
+LOG="$SERAMBI_HOME/server.log"
+LOCAL_URL="http://127.0.0.1:$SERAMBI_PORT/"
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf '%s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- discovery
+venv_py() {
+  if [ -n "${SERAMBI_VENV_PY:-}" ] && [ -x "${SERAMBI_VENV_PY}" ]; then
+    printf '%s' "$SERAMBI_VENV_PY"; return 0
+  fi
+  local p
+  for p in "$HOME"/.hermes/installs/*/environments/*/venv/bin/python; do
+    [ -x "$p" ] && { printf '%s' "$p"; return 0; }
+  done
+  return 1
+}
+
+check_hermes() {
+  local py
+  py=$(venv_py) || die "No Hermes venv found.
+Serambi drives Hermes Agent, so Hermes must be installed first.
+Looked for: \$HOME/.hermes/installs/*/environments/*/venv/bin/python
+Set SERAMBI_VENV_PY in $CONFIG if yours lives elsewhere."
+  env -u PYTHONPATH "$py" -c "import hermes_cli.gateway_client" 2>/dev/null || die \
+"The venv at
+  $py
+cannot import hermes_cli.gateway_client. Point SERAMBI_VENV_PY at the python that
+runs Hermes (the one inside its environment venv), not a system python."
+  printf '%s' "$py"
+}
+
+local_ip() {
+  ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null \
+    || hostname -I 2>/dev/null | awk '{print $1}'
+}
+
+# ---------------------------------------------------------------- server ops
+alive()      { curl -s --max-time 1 -o /dev/null "$LOCAL_URL""api/health" 2>/dev/null; }
+bound_all()  { lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN 2>/dev/null | grep -q "[*]:$SERAMBI_PORT"; }
+server_pid() { lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+
+stop_srv() {
+  local p
+  p=$(server_pid)
+  if [ -n "$p" ]; then kill "$p" 2>/dev/null && sleep 1.2; fi
+}
+
+start_srv() {
+  local py bind
+  py=$(check_hermes)
+  [ "$SERAMBI_HOST" = "0.0.0.0" ] && bind=0.0.0.0 || bind="$SERAMBI_HOST"
+  (
+    cd "$SELF" || exit 1
+    env -u PYTHONPATH \
+        SERAMBI_HOME="$SERAMBI_HOME" \
+        SERAMBI_PORT="$SERAMBI_PORT" \
+        SERAMBI_HOST="$bind" \
+        SERAMBI_IDLE_EXIT_S="$SERAMBI_IDLE_EXIT_S" \
+        nohup "$py" server_gw.py >>"$LOG" 2>&1 &
+  )
+  local i
+  for i in $(seq 1 75); do
+    sleep 0.4
+    alive && return 0
+  done
+  return 1
+}
+
+set_mode() { printf '%s' "$1" >"$MODE_FILE"; }
+get_mode() { [ -f "$MODE_FILE" ] && cat "$MODE_FILE" || printf 'local'; }
+
+# ---------------------------------------------------------------- commands
+DOCTOR=0; STATUS=0; PAIR=0; MODE=""
+for a in "$@"; do
+  case "$a" in
+    --lan)     MODE=lan ;;
+    --local)   MODE=local ;;
+    --stop)    MODE=stop ;;
+    --pair)    PAIR=1 ;;
+    --status)  STATUS=1 ;;
+    --doctor)  DOCTOR=1 ;;
+    -h|--help)
+      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "Unknown option: $a (try --help)" ;;
+  esac
+done
+
+if [ "$DOCTOR" = "1" ]; then
+  say "Serambi — prerequisites"
+  say "  code         : $SELF"
+  say "  data dir     : $SERAMBI_HOME"
+  say "  config       : $CONFIG $([ -f "$CONFIG" ] && echo '(found)' || echo '(missing — run scripts/install.sh)')"
+  py=$(venv_py) && say "  hermes venv  : $py" || say "  hermes venv  : NOT FOUND"
+  if [ -n "${py:-}" ] && env -u PYTHONPATH "$py" -c "import hermes_cli.gateway_client" 2>/dev/null; then
+    say "  gateway client: importable"
+  else
+    say "  gateway client: NOT importable"
+  fi
+  db="${SERAMBI_STATE_DB:-$HOME/.hermes/state.db}"
+  [ -f "$db" ] && say "  state.db     : $db" || say "  state.db     : MISSING ($db)"
+  if alive; then say "  server       : running on port $SERAMBI_PORT ($( [ -n "$(server_pid)" ] && echo up ))"; else say "  server       : not running"; fi
+  say "  reachability : $(get_mode)"
+  say "  app_gw.html  : $([ -f "$SELF/app_gw.html" ] && echo present || echo MISSING)"
+  exit 0
+fi
+
+if [ "$STATUS" = "1" ]; then
+  if alive; then
+    say "running on port $SERAMBI_PORT, bind $(bound_all && echo 'all interfaces' || echo 'loopback'), mode $(get_mode), pid $(server_pid)"
+  else
+    say "not running (mode $(get_mode))"
+  fi
+  exit 0
+fi
+
+if [ "$MODE" = "stop" ]; then stop_srv; say "Serambi stopped."; exit 0; fi
+
+[ -n "$MODE" ] && set_mode "$MODE"
+[ -z "$MODE" ] && MODE=$(get_mode)
+
+# translate the mode into a bind address
+if [ "$MODE" = "lan" ]; then SERAMBI_HOST=0.0.0.0; else SERAMBI_HOST=127.0.0.1; fi
+
+# restart if the running instance is in the wrong reachability mode
+NEED_START=0
+if ! alive; then
+  NEED_START=1
+elif [ "$MODE" = "lan" ] && ! bound_all; then
+  say "Restarting in LAN mode…"; stop_srv; NEED_START=1
+elif [ "$MODE" = "local" ] && bound_all; then
+  say "Restarting on loopback only…"; stop_srv; NEED_START=1
+fi
+
+if [ "$NEED_START" = "1" ]; then
+  start_srv || die "Server did not come up — see $LOG"
+fi
+
+if [ "$PAIR" = "1" ]; then
+  CODE=$(curl -s -X POST "$LOCAL_URL""api/pair" \
+    | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin).get('code') or '')" 2>/dev/null)
+  IP=$(local_ip)
+  say ""
+  if [ -n "${CODE:-}" ]; then
+    say "Pairing code:  $CODE     (single use, expires in 15 minutes)"
+    say "On the tablet: http://${IP:-<this-mac>}:$SERAMBI_PORT/"
+    say "               type the code on the lock screen"
+  else
+    say "Could not mint a pairing code."
+    say "LAN mode must be on:  serambi --lan"
+  fi
+  say ""
+fi
+
+if [ "$MODE" = "lan" ]; then
+  IP=$(local_ip)
+  say ""
+  say "Reachable on this network: http://${IP:-<this-mac>}:$SERAMBI_PORT/"
+  say "Pair a device with:        serambi --pair"
+  say ""
+  if /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null | grep -q enabled; then
+    say "NOTE: the macOS firewall is on. If a device cannot connect, allow"
+    say "      incoming connections for the python that runs the server."
+    say ""
+  fi
+fi
+
+# Prefer the desktop app when one is installed; otherwise a browser tab.
+if [ -d "/Applications/Serambi.app" ]; then
+  open -a "Serambi"
+elif command -v open >/dev/null 2>&1; then
+  open "$LOCAL_URL"
+else
+  say "Open $LOCAL_URL"
+fi

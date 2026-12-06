@@ -1,0 +1,1707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Serambi</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/icons/icon-180.png" />
+<link rel="icon" type="image/png" href="/icons/icon-192.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Awang" />
+<meta name="theme-color" content="#0b0e13" />
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#0b0e13; --panel:#12161d; --panel2:#171c25; --raise:#1c2230;
+    --text:#e9eef7; --muted:#8b95a7; --border:#232a35;
+    --accent:#2aabee; --accent2:#229ed9; --danger:#f87171; --live:#22c55e;
+    --shadow:0 6px 24px rgba(0,0,0,.35);
+    --radius:14px;
+  }
+  html[data-theme="light"]{
+    color-scheme: light;
+    --bg:#f4f6f9; --panel:#ffffff; --panel2:#ffffff; --raise:#eef2f7;
+    --text:#101720; --muted:#6b7684; --border:#e3e8ef;
+    --shadow:0 6px 20px rgba(16,24,40,.10);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--border); border-radius:8px; border:3px solid transparent; background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--muted); background-clip:content-box}
+  body{
+    background:var(--bg); color:var(--text);
+    font:14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing:antialiased; overflow:hidden;
+  }
+  .app{
+    display:grid; grid-template-columns:288px 1fr;
+    grid-template-rows:100%; height:100dvh; min-height:0; overflow:hidden;
+  }
+  #navBtn{display:none; align-items:center; justify-content:center; margin-right:8px}
+  .nav-scrim{position:fixed; inset:0; background:rgba(0,0,0,.35); opacity:0;
+    pointer-events:none; transition:opacity .18s ease; z-index:29}
+  /* Installed to the home screen there is no browser chrome: keep our own
+     chrome clear of the notch and the home indicator. All values are 0 on a
+     desktop browser, so this is inert there. */
+  @supports (padding: env(safe-area-inset-bottom)) {
+    .topbar{height:calc(52px + env(safe-area-inset-top)); padding-top:env(safe-area-inset-top)}
+    .composer-wrap{padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+    .sidebar{padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom)}
+  }
+  @media (max-width:780px){
+    .app{grid-template-columns:1fr}
+    /* A tablet has no room for a fixed 288px column, but dropping it entirely
+       would leave no way to switch sessions. Slide it over instead. */
+    .sidebar{position:fixed; inset:0 auto 0 0; width:min(86vw,320px); z-index:30;
+      transform:translateX(-100%); transition:transform .18s ease; display:flex}
+    body.nav-open .sidebar{transform:none; box-shadow:0 0 44px rgba(0,0,0,.45)}
+    #navBtn{display:inline-flex}
+    body.nav-open .nav-scrim{opacity:1; pointer-events:auto}
+  }
+
+  .sidebar{
+    background:var(--panel); border-right:1px solid var(--border);
+    display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden;
+  }
+  .side-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 14px 10px;
+  }
+  .brand{display:flex; align-items:center; gap:9px; font-weight:600}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px rgba(34,197,94,.15)}
+  .dot.off{background:var(--danger);box-shadow:0 0 0 3px rgba(248,113,113,.15)}
+  .sub{font-weight:400;font-size:11px;color:var(--muted)}
+  .icon-btn{
+    background:var(--raise); color:var(--text); border:1px solid var(--border);
+    height:28px;padding:0 9px;border-radius:9px;cursor:pointer;font-size:12px;
+  }
+  .icon-btn:hover{border-color:var(--accent); color:var(--accent)}
+  .theme-toggle{
+    margin-left:10px; width:32px; height:32px; border-radius:9px; cursor:pointer;
+    border:1px solid var(--border); background:var(--raise); color:var(--text);
+    font-size:15px; line-height:1; display:grid; place-items:center; flex:0 0 auto;
+    transition:border-color .12s ease, color .12s ease;
+  }
+  .theme-toggle:hover{border-color:var(--accent); color:var(--accent)}
+  #chatList{flex:1 1 auto; min-height:0; overflow-y:auto; padding:6px 8px}
+  .sec-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 10px 4px; font-size:10.5px; font-weight:600;
+    letter-spacing:.06em; text-transform:uppercase; color:var(--muted);
+  }
+  .sec-head.clickable{cursor:pointer; user-select:none; border-radius:7px}
+  .sec-head.clickable:hover{color:var(--accent)}
+  .chat-item{
+    display:flex; flex-direction:column; gap:3px; padding:9px 11px; border-radius:10px;
+    cursor:pointer; border:1px solid transparent; margin-bottom:2px;
+  }
+  .chat-item:hover{background:var(--raise)}
+  .chat-item.active{background:var(--raise); border-color:var(--border)}
+  .chat-item .t{font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .chat-item .c{font-size:10.5px; color:var(--muted); display:flex; gap:6px; align-items:center}
+  .badge{font-size:9.5px; padding:1px 5px; border-radius:5px; border:1px solid var(--border); color:var(--muted)}
+  .badge.gui{color:var(--accent); border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+  .live-dot{width:6px;height:6px;border-radius:50%;background:var(--live);animation:pulse 1.4s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+  .side-foot{
+    border-top:1px solid var(--border); padding:8px 12px;
+    display:flex; align-items:center; justify-content:space-between;
+    font-size:11px; color:var(--muted); flex:0 0 auto;
+  }
+  .link-btn{background:none;border:0;color:var(--muted);cursor:pointer;font-size:11px;padding:4px 6px;border-radius:6px}
+  .link-btn:hover{color:var(--accent); background:var(--raise)}
+
+  .main{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; position:relative}
+  .topbar{
+    flex:0 0 auto; height:52px; display:flex; align-items:center; gap:10px;
+    padding:0 18px; border-bottom:1px solid var(--border);
+    background:color-mix(in srgb, var(--panel) 82%, transparent);
+    backdrop-filter:saturate(180%) blur(12px);
+  }
+  #chatTitle{font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  #status{margin-left:auto; font-size:11px; color:var(--muted); display:flex; gap:8px; align-items:center}
+
+  .messages{
+    flex:1 1 auto; min-height:0; overflow-y:auto; padding:20px 22px 8px;
+    display:flex; flex-direction:column; gap:10px; scroll-behavior:auto;
+  }
+  .messages::-webkit-scrollbar{width:10px}
+  .messages::-webkit-scrollbar-thumb{background:var(--border); border-radius:8px; border:3px solid transparent; background-clip:content-box}
+
+  .msg{display:flex; gap:6px; max-width:100%; position:relative; justify-content:center}
+  .msg.role-user{justify-content:flex-end}
+  .msg .bubble{
+    position:relative; max-width:min(748px,86%); padding:9px 13px 7px;
+    border-radius:var(--radius); border:1px solid var(--border);
+    background:var(--panel2); overflow-wrap:anywhere;
+  }
+  .msg.role-user .bubble{
+    background:linear-gradient(135deg, var(--accent), var(--accent2));
+    border-color:transparent; color:#fff;
+  }
+  .msg.role-user .bubble a{color:#fff; text-decoration:underline}
+  .msg .text{white-space:normal}
+  .msg .text.live{white-space:pre-wrap}
+  .msg .text p{margin:0 0 .5em}
+  .msg .text p:last-child{margin-bottom:0}
+  .msg .text pre{
+    background:rgba(0,0,0,.22); padding:9px 11px; border-radius:9px; overflow-x:auto;
+    margin:.4em 0; font-size:12.5px; line-height:1.45;
+  }
+  html[data-theme="light"] .msg.role-user .text pre{background:rgba(0,0,0,.14)}
+  .msg .text code{
+    font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px;
+    background:rgba(127,127,127,.16); padding:1px 5px; border-radius:5px;
+  }
+  .msg .text pre code{background:none; padding:0}
+  .msg .text ul,.msg .text ol{margin:.3em 0; padding-left:1.25em}
+  .msg .text ul.tasks{list-style:none; padding-left:.15em}
+  .msg .text li.task{display:flex; gap:7px; align-items:flex-start; margin:2px 0}
+  .msg .text li.task .box{opacity:.85; line-height:1.45}
+  .msg .text li.task.done{opacity:.6; text-decoration:line-through}
+  .msg .text a{color:var(--accent); text-decoration:none}
+  .msg .text a:hover{text-decoration:underline}
+  .media-img{display:block; max-width:min(100%, 520px); border-radius:10px; margin:7px 0;
+    border:1px solid var(--border); cursor:zoom-in; background:rgba(0,0,0,.15)}
+  .media-vid{display:block; max-width:100%; margin:7px 0; border-radius:10px}
+  .media-aud{display:block; max-width:340px; margin:7px 0}
+  .media-file{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; margin:6px 0;
+    border:1px solid var(--border); border-radius:8px; color:var(--accent); text-decoration:none; font-size:12.5px}
+  .load-earlier{display:block; margin:0 auto 12px; padding:6px 14px; border-radius:9px;
+    border:1px solid var(--border); background:var(--raise); color:var(--muted); font-size:12px; cursor:pointer}
+  .load-earlier:hover{color:var(--accent); border-color:var(--accent)}
+
+  /* approval / clarify card */
+  .approval{border:1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    background:color-mix(in srgb, var(--accent) 8%, var(--panel2));
+    border-radius:12px; padding:11px 12px; margin:8px 0; max-width:min(660px, 100%)}
+  .approval .ap-head{font-size:10.5px; font-weight:700; letter-spacing:.05em;
+    text-transform:uppercase; color:var(--accent); margin-bottom:6px}
+  .approval .ap-q{font-size:13px; margin-bottom:4px; white-space:pre-wrap}
+  .approval .ap-cmd{font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px;
+    background:rgba(0,0,0,.28); border-radius:7px; padding:6px 8px; margin:6px 0;
+    white-space:pre-wrap; overflow-x:auto; max-height:170px}
+  html[data-theme="light"] .approval .ap-cmd{background:rgba(0,0,0,.06)}
+  .approval .ap-btns{display:flex; flex-wrap:wrap; gap:6px; margin-top:9px}
+  .approval button{border:1px solid var(--border); background:var(--raise); color:var(--text);
+    border-radius:8px; padding:6px 11px; font-size:12px; cursor:pointer; font-weight:600}
+  .approval button:hover{border-color:var(--accent); color:var(--accent)}
+  .approval button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));
+    color:#fff; border-color:transparent}
+  .approval button.deny{color:var(--danger)}
+  .approval button.deny:hover{border-color:var(--danger); color:var(--danger)}
+  .approval.done{opacity:.7}
+  .approval .ap-note{font-size:11.5px; color:var(--muted); margin-top:7px}
+  .approval .ap-in{display:flex; gap:6px; margin-top:9px}
+  .approval .ap-in input{flex:1; min-width:0; padding:7px 10px; border-radius:8px;
+    border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; font-size:13px; outline:none}
+  .approval .ap-in input:focus{border-color:var(--accent)}
+
+  /* in-conversation find */
+  .find{position:relative; display:flex; align-items:center; margin-left:auto}
+  .find-btn{border:1px solid var(--border); background:var(--raise); color:var(--muted);
+    border-radius:8px; width:28px; height:26px; font-size:14px; line-height:1; cursor:pointer}
+  .find-btn:hover{color:var(--accent); border-color:var(--accent)}
+  .find-box{position:absolute; right:0; top:0; z-index:8; display:flex; align-items:center; gap:4px;
+    background:var(--panel); border:1px solid var(--border); border-radius:9px;
+    padding:3px 5px; box-shadow:0 6px 20px rgba(0,0,0,.16)}
+  .find-box input{width:200px; border:0; background:transparent; color:var(--text);
+    font:inherit; font-size:12.5px; outline:none; padding:3px 4px}
+  .find-count{font-size:11px; color:var(--muted); min-width:44px; text-align:right;
+    white-space:nowrap; font-variant-numeric:tabular-nums}
+  .find-box button{border:0; background:transparent; color:var(--muted); cursor:pointer;
+    font-size:13px; width:22px; height:22px; border-radius:6px; line-height:1}
+  .find-box button:hover{background:var(--raise); color:var(--accent)}
+  mark{background:rgba(250,204,21,.42); color:inherit; border-radius:2px; padding:0 1px}
+  .msg.s-flash{outline:2px solid var(--accent); outline-offset:3px; border-radius:12px}
+  .msg.s-flash mark{background:var(--accent); color:#fff}
+
+  /* genui blocks */
+  .gblocks{display:block; margin:10px 0}
+  /* a bubble carrying blocks/charts gets more room than a chat line */
+  .msg.role-assistant .bubble:has(.gblocks){max-width:min(820px, 96%)}
+  /* A data table needs room: four numeric columns wrap into mush at chat width.
+     `width:100%` makes the bubble claim the column instead of shrink-wrapping
+     to the table's tightest fit; the max-width still caps it and centres it. */
+  .msg.role-assistant .bubble:has(.gb-tablewrap){max-width:min(1120px, 97%); width:100%}
+  .msg .text .gb-tablewrap{margin:9px 0 5px}
+  .gb-note{font-size:12px; color:var(--muted); font-style:italic}
+  .gb-kpis{display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px; margin:0 0 10px}
+  .gb-kpi{background:var(--raise); border:1px solid var(--border); border-radius:11px; padding:10px 12px}
+  .gb-kpi .k-v{font-size:20px; font-weight:700; line-height:1.15; letter-spacing:-.01em}
+  .gb-kpi .k-u{font-size:12px; font-weight:600; color:var(--muted); margin-left:2px}
+  .gb-kpi .k-l{font-size:11px; color:var(--muted); margin-top:3px}
+  .gb-callout{border:1px solid var(--border); border-left:3px solid var(--accent);
+    background:var(--raise); border-radius:10px; padding:10px 12px; margin:0 0 10px}
+  .gb-callout.tone-tip{border-left-color:var(--live)}
+  .gb-callout.tone-warn{border-left-color:#f59e0b}
+  .gb-callout.tone-bad{border-left-color:var(--danger)}
+  .gb-callout-title{font-weight:700; font-size:13px; margin-bottom:4px}
+  .gb-callout-text{font-size:13px; line-height:1.5}
+  .gb-callout-text p{margin:0 0 .45em}
+  .gb-callout-text p:last-child{margin:0}
+  .gb-tablewrap{overflow-x:auto; margin:0 0 10px}
+  .gb-table{width:100%; border-collapse:collapse; font-size:12.5px}
+  .gb-table th,.gb-table td{border-bottom:1px solid var(--border); padding:6px 9px; text-align:left; vertical-align:top}
+  .gb-table th{font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600}
+  .gb-table tr:last-child td{border-bottom:0}
+  .gb-cap{font-size:11px; color:var(--muted); margin-top:5px}
+  .gb-chart{margin:0 0 10px}
+  .gb-chart-title{font-size:12px; font-weight:600; margin-bottom:5px}
+  .gbsvg{width:100%; height:auto; display:block}
+  .gbsvg .axis{stroke:var(--border); stroke-width:1}
+  .gbsvg rect.pos{fill:var(--live); opacity:.85}
+  .gbsvg rect.neg{fill:var(--danger); opacity:.8}
+  .gbsvg rect:hover{opacity:1}
+  .gbsvg .xl{fill:var(--muted); font-size:9px; text-anchor:middle}
+  .gb-text{font-size:13px; line-height:1.5; margin:0 0 8px}
+  .gb-text p{margin:0 0 .5em}
+  .gb-actions{display:flex; flex-wrap:wrap; gap:7px; margin:0 0 10px}
+  .gb-actions button{border:1px solid var(--border); background:var(--raise); color:var(--text);
+    border-radius:9px; padding:7px 12px; font-size:12.5px; font-weight:600; cursor:pointer}
+  .gb-actions button:hover{border-color:var(--accent); color:var(--accent)}
+  .gb-source{font-size:11px; color:var(--muted); border-top:1px solid var(--border);
+    padding-top:7px; margin-top:4px; line-height:1.45}
+  .gb-checklist ul{list-style:none; margin:0; padding:0}
+  .gb-check{display:flex; gap:7px; font-size:13px; margin:3px 0}
+  .gb-check.done{opacity:.6; text-decoration:line-through}
+  .gb-raw{font-size:11px; opacity:.7; overflow-x:auto; max-height:200px}
+
+  .meta{display:flex; align-items:center; gap:6px; justify-content:flex-end; margin-top:5px}
+  .meta .time{font-size:10.5px; color:var(--muted); opacity:.85}
+  .msg.role-user .meta .time{color:rgba(255,255,255,.8)}
+
+  .quote{
+    border-left:3px solid var(--accent); border-radius:4px; padding:3px 8px; margin:0 0 6px;
+    cursor:pointer; background:rgba(127,127,127,.10); font-size:12px; color:var(--muted);
+    overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  }
+  .msg.role-user .quote{border-left-color:rgba(255,255,255,.85); background:rgba(255,255,255,.16); color:rgba(255,255,255,.92)}
+  .quote b{font-weight:600; display:block; font-size:11px; margin-bottom:1px; opacity:.9}
+
+  /* Out of flow: an in-flow button reserves ~32px on one side, which is what
+     pushed the bubbles off-centre. */
+  .actions{position:absolute; top:50%; transform:translateY(-50%);
+    display:flex; align-items:center; opacity:0; transition:opacity .12s ease}
+  .msg.role-assistant .actions{left:-34px}
+  .msg.role-user .actions{right:-34px}
+  .msg:hover .actions{opacity:1}
+  /* No hover on a tablet: keep it reachable rather than invisible forever. */
+  @media (hover:none){ .actions{opacity:.6} }
+  .reply-btn{
+    background:var(--panel2); border:1px solid var(--border); color:var(--muted);
+    width:26px;height:26px;border-radius:8px; cursor:pointer; font-size:13px;
+    display:grid;place-items:center; box-shadow:var(--shadow);
+  }
+  .reply-btn:hover{color:var(--accent); border-color:var(--accent)}
+
+  .flash{animation:flash 1.1s ease}
+  @keyframes flash{0%{box-shadow:0 0 0 0 var(--accent)}30%{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 45%,transparent)}100%{box-shadow:0 0 0 0 transparent}}
+
+  .typing{display:flex; gap:4px; padding:12px 14px; align-items:center}
+  .typing i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:bounce 1.2s infinite}
+  .typing i:nth-child(2){animation-delay:.15s}
+  .typing i:nth-child(3){animation-delay:.3s}
+  @keyframes bounce{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-4px);opacity:1}}
+
+  /* live activity: what it is doing, for how long, and which tools ran */
+  .activity{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); padding:1px 0 7px}
+  .activity .act-label{color:var(--text); opacity:.92; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .activity .act-time{font-variant-numeric:tabular-nums; opacity:.85; margin-left:auto}
+  .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--border);border-top-color:var(--accent);animation:spin .7s linear infinite;flex:0 0 auto}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .tools{display:flex; flex-direction:column; gap:3px; margin:0 0 7px}
+  .chip{display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); background:rgba(127,127,127,.10); padding:3px 8px; border-radius:7px; max-width:100%}
+  .chip .cname{color:var(--text); opacity:.85; flex:0 0 auto}
+  .chip .cprev{opacity:.72; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .chip.done{opacity:.5}
+  .chip .ok{color:var(--live)}
+  .chip .err{color:var(--danger)}
+  .think{border-left:2px solid var(--border); margin:0 0 8px; padding:1px 0 1px 10px; font-size:12px; color:var(--muted)}
+  .think summary{cursor:pointer; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; opacity:.7; list-style:none}
+  .think summary::-webkit-details-marker{display:none}
+  .think .think-body{white-space:pre-wrap; max-height:190px; overflow:auto; margin-top:5px; line-height:1.5}
+  .msg.role-user .chip,.msg.role-user .activity{display:none}
+
+  .composer-wrap{flex:0 0 auto; border-top:1px solid var(--border); background:var(--panel); padding:10px 16px 14px}
+  /* a turn driven by another surface has no live frames here — this is the cue */
+  #newPill, #updPill{position:absolute; left:50%; transform:translateX(-50%); bottom:96px; z-index:6;
+    background:var(--accent); color:#fff; border:0; border-radius:999px;
+    padding:7px 15px; font-size:12.5px; font-weight:600; cursor:pointer;
+    box-shadow:0 4px 14px rgba(0,0,0,.22)}
+  #newPill:hover, #updPill:hover{filter:brightness(1.08)}
+  /* the loaded page IS the old build: say so rather than silently staleness */
+  #updPill{bottom:140px; background:var(--raise); color:var(--text);
+    border:1px solid var(--accent); box-shadow:0 4px 14px rgba(0,0,0,.28)}
+  /* A compaction summary is a 300k-char system artefact, not something he
+     typed. Collapsed by default or it buries the whole conversation. */
+  .msg.role-compaction{justify-content:center}
+  .msg.role-compaction .bubble{max-width:min(748px,86%); background:var(--raise);
+    border:1px dashed var(--border); color:var(--muted); font-size:12.5px}
+  .cc-head{display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; flex-wrap:wrap}
+  .cc-head b{color:var(--text); font-weight:600}
+  .cc-toggle{margin-left:auto; background:var(--panel); border:1px solid var(--border);
+    border-radius:8px; color:var(--text); font-size:11.5px; padding:3px 9px; cursor:pointer}
+  .cc-body{margin-top:8px; max-height:360px; overflow:auto; white-space:normal}
+  .cc-body.hidden{display:none}
+  .reply-bar{
+    display:flex; align-items:center; gap:9px; margin-bottom:8px;
+    padding:7px 10px; border-radius:10px; background:var(--raise);
+    border-left:3px solid var(--accent); font-size:12px;
+  }
+  .reply-bar .rb-body{flex:1; min-width:0}
+  .reply-bar .rb-who{color:var(--accent); font-weight:600; font-size:11px; display:block}
+  .reply-bar .rb-text{color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block}
+  .reply-bar .rb-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;padding:2px 4px}
+  .reply-bar .rb-x:hover{color:var(--danger)}
+  .composer{display:flex; align-items:flex-end; gap:10px}
+  #input{
+    flex:1; resize:none; min-height:42px; max-height:190px; padding:11px 14px;
+    border-radius:12px; border:1px solid var(--border); background:var(--bg);
+    color:var(--text); font:inherit; line-height:1.45; outline:none; overflow-y:auto;
+  }
+  #input:focus{border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  #send{
+    border:0; border-radius:12px; padding:0 18px; height:42px; cursor:pointer;
+    background:linear-gradient(135deg, var(--accent), var(--accent2)); color:#fff;
+    font-weight:600; font-size:13px; white-space:nowrap;
+  }
+  #send:disabled{opacity:.5; cursor:default}
+  #stop{
+    border:1px solid var(--border); background:var(--raise); color:var(--danger);
+    border-radius:12px; padding:0 13px; height:42px; cursor:pointer; font-size:12px; font-weight:600;
+  }
+  .hint{font-size:10.5px; color:var(--muted); margin-top:7px; display:flex; gap:14px; flex-wrap:wrap}
+
+  .sel-pop{
+    position:fixed; z-index:50; transform:translate(-50%,-100%);
+    background:var(--raise); border:1px solid var(--border); border-radius:9px;
+    box-shadow:var(--shadow); padding:3px; display:flex; gap:2px;
+  }
+  .sel-pop button{background:none; border:0; color:var(--text); cursor:pointer; font-size:12px; padding:5px 9px; border-radius:6px; white-space:nowrap}
+  .sel-pop button:hover{background:var(--accent); color:#fff}
+  .hidden{display:none !important}
+
+  .empty{margin:auto; text-align:center; color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:6px; align-items:center}
+  .empty b{color:var(--text); font-size:15px}
+</style>
+</head>
+<body>
+<div class="nav-scrim" id="navScrim"></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="side-head">
+      <div class="brand"><span class="dot off" id="connDot"></span>
+        <div>Awang<div class="sub">gateway · live</div></div>
+      </div>
+      <button class="icon-btn" id="refresh" title="Refresh conversations">↻</button>
+    </div>
+    <div style="padding:0 10px 8px">
+      <input id="search" type="search" placeholder="Search sessions…"
+        style="width:100%; padding:7px 10px; border-radius:9px; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; font-size:12px; outline:none" />
+    </div>
+    <div id="chatList"></div>
+    <div class="side-foot">
+      <span id="version">local · v1</span>
+      <span id="conn">—</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn" id="navBtn" title="Sessions" aria-label="Show sessions">☰</button>
+      <div id="chatTitle">Select a session</div>
+      <div id="status"></div>
+      <div class="find">
+        <button class="find-btn" id="findBtn" title="Search this conversation (⌘F)" aria-label="Search in conversation">⌕</button>
+        <div class="find-box hidden" id="findBox">
+          <input id="findInput" placeholder="Search in conversation…" autocomplete="off" spellcheck="false">
+          <span class="find-count" id="findCount"></span>
+          <button id="findPrev" title="Previous match (⇧⏎)">↑</button>
+          <button id="findNext" title="Next match (⏎)">↓</button>
+          <button id="findClose" title="Close (Esc)">×</button>
+        </div>
+      </div>
+      <button class="theme-toggle" id="themeToggle" title="Switch light / dark" aria-label="Toggle theme">☾</button>
+    </header>
+    <div id="messages" class="messages"></div>
+    <button id="newPill" class="hidden">New messages ↓</button>
+    <button id="updPill" class="hidden">Update ready — tap to reload ↻</button>
+
+    <div class="composer-wrap">
+      <div id="replyBar" class="reply-bar hidden">
+        <div class="rb-body">
+          <span class="rb-who" id="rbWho"></span>
+          <span class="rb-text" id="rbText"></span>
+        </div>
+        <button class="rb-x" id="rbCancel" title="Cancel reply">×</button>
+      </div>
+      <div class="composer">
+        <textarea id="input" rows="1" placeholder="Message…"></textarea>
+        <button id="stop" class="hidden" title="Interrupt the running turn">Stop</button>
+        <button id="send">Send</button>
+      </div>
+      <div class="hint">
+        <span>Enter to send · Shift+Enter newline</span>
+        <span>Hover a bubble ↩ or select text to reply</span>
+        <span id="liveHint"></span>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="selPop" class="sel-pop hidden"><button id="selReply">↩ Reply</button></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const el = {
+    messages: $("#messages"), input: $("#input"), send: $("#send"), stop: $("#stop"),
+    chatList: $("#chatList"), chatTitle: $("#chatTitle"), status: $("#status"),
+    replyBar: $("#replyBar"), rbWho: $("#rbWho"), rbText: $("#rbText"), rbCancel: $("#rbCancel"),
+    selPop: $("#selPop"), selReply: $("#selReply"), refresh: $("#refresh"),
+    themeBtn: $("#themeToggle"), conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
+    search: $("#search"),
+    newPill: $("#newPill"), updPill: $("#updPill"),
+    findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
+    findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
+    findClose: $("#findClose"),
+  };
+
+  let filterText = "";
+
+  let sessions = [];
+  let current = null;         // session id
+  let currentMeta = null;
+  let messages = [];
+  let replyTarget = null;
+  let inflight = 0;          // concurrent sends; the gateway queues them
+
+  /* ---------- staying current with other surfaces ---------- */
+  // A turn driven by the desktop app, the CLI or cron publishes no gateway
+  // frames to this connection, so the panel would sit on a stale transcript
+  // forever. The only honest signal available is "did the transcript grow?".
+  const POLL_MS = 3000;
+  let sig = "";              // "<count>:<max message id>" of what is on screen
+  let sigTimer = null;
+  let refreshing = false;
+  /* The page a tablet loaded can be hours older than the file on disk. Compare
+     against the server's build stamp and offer a reload instead of leaving the
+     user to guess why a change "did not work". */
+  let BUILD = null;
+  function showUpdate() {
+    if (el.updPill) el.updPill.classList.remove("hidden");
+  }
+  async function checkBuild() {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      const d = await r.json();
+      if (!d || !d.build) return;
+      if (!BUILD) { BUILD = d.build; return; }
+      if (d.build !== BUILD) showUpdate();
+    } catch (e) { /* transient */ }
+  }
+  if (el.updPill) el.updPill.addEventListener("click", () => location.reload());
+  setInterval(checkBuild, 30000);
+  addEventListener("load", checkBuild);
+  let pollTick = 0;
+
+  function atBottom() {
+    return el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 120;
+  }
+
+  async function pollOnce() {
+    if (!current || inflight > 0 || refreshing) return;
+    if (document.hidden) return;   // closed/minimised: no traffic, no wakeups
+    const sid = current;
+    try {
+      const r = await fetch("/api/sig?session=" + encodeURIComponent(sid));
+      const d = await r.json();
+      if (d.error || current !== sid) return;
+      const now = d.count + ":" + d.last;
+      if (!sig) { sig = now; return; }        // baseline established by the open
+      if (now === sig) return;
+      if (!atBottom()) {                      // never yank a reader mid-scroll
+        el.newPill.classList.remove("hidden");
+        return;
+      }
+      await refreshNow(sid, now);
+    } catch (e) { /* transient; next tick retries */ }
+  }
+
+  async function refreshNow(sid, now) {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      await openSession(sid);
+      if (now) sig = now;
+      el.newPill.classList.add("hidden");
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  el.newPill.addEventListener("click", () => { if (current) refreshNow(current, ""); });
+
+  function startPoll() {
+    if (sigTimer) clearInterval(sigTimer);
+    sigTimer = setInterval(() => {
+      pollTick++;
+      pollOnce();
+      if (pollTick % 6 === 0 && inflight === 0) loadSessions();  // keep sidebar fresh
+    }, POLL_MS);
+  }
+
+  window.addEventListener("focus", () => { sig = ""; pollOnce(); });
+  let liveES = null;
+  let generation = null;
+
+  /* ---------- utils ---------- */
+  const esc = (s) => String(s)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+
+  function snippet(s, n = 90) {
+    const one = String(s || "").replace(/\s+/g, " ").trim();
+    return one.length > n ? one.slice(0, n) + "…" : one;
+  }
+  function preview(s, n) {
+    return snippet(String(s || "")
+      .replace(/```[a-zA-Z]*\n?/g, "").replace(/\*\*/g, "")
+      .replace(/^[-*]\s+/gm, "").replace(/^\[\s?[xX]?\]\s*/gm, "")
+      .replace(/`/g, ""), n);
+  }
+
+  function mediaHtml(p) {
+    const url = "/api/media?path=" + encodeURIComponent(p);
+    const ext = (p.split(".").pop() || "").toLowerCase();
+    const name = esc(p.split("/").pop() || p);
+    if (["png","jpg","jpeg","gif","webp","svg","bmp","heic","avif"].includes(ext))
+      return '<img class="media-img" src="' + url + '" alt="' + name + '" loading="lazy" decoding="async">';
+    if (["mp4","mov","webm"].includes(ext))
+      return '<video class="media-vid" src="' + url + '" controls></video>';
+    if (["mp3","wav","m4a","ogg"].includes(ext))
+      return '<audio class="media-aud" src="' + url + '" controls></audio>';
+    return '<a class="media-file" href="' + url + '" target="_blank" rel="noopener">📎 ' + name + "</a>";
+  }
+
+  // "MEDIA:/path" on its own line is how a transcript carries an attachment.
+  // Pull those out before escaping so the path survives intact.
+  function extractMedia(src) {
+    const medias = [];
+    const text = String(src || "").replace(/^[ \t]*MEDIA:(\S+)[ \t]*$/gm, (_m, p) => {
+      medias.push(p.trim());
+      return "\u0000M" + (medias.length - 1) + "\u0000";
+    });
+    return { text, medias };
+  }
+
+  function restoreMedia(html, medias) {
+    if (!medias.length) return html;
+    return html.replace(/\u0000M(\d+)\u0000/g, (_m, i) => mediaHtml(medias[Number(i)]));
+  }
+
+  /* ---------- genui blocks (::blocks{id="…"}) ---------- */
+  function submitText(text) {
+    el.input.value = text;
+    el.input.dispatchEvent(new Event("input", { bubbles: true }));
+    send();
+  }
+
+  function chartSvg(b) {
+    const data = (b.series && b.series[0] && b.series[0].data) || [];
+    if (!data.length) return "";
+    const W = 640, H = 200, padT = 10, padB = 24, padX = 10;
+    const max = Math.max.apply(null, data.concat([0]));
+    const min = Math.min.apply(null, data.concat([0]));
+    const span = (max - min) || 1;
+    const bw = (W - padX * 2) / data.length;
+    // Reserve the bottom strip for labels, or they render off the edge.
+    const yAt = (v) => (H - padB) - ((v - min) / span) * (H - padT - padB);
+    const zero = yAt(0);
+    let bars = "";
+    data.forEach((v, i) => {
+      const x = padX + i * bw + bw * 0.15;
+      const w = Math.max(1, bw * 0.7);
+      const top = Math.min(yAt(v), zero);
+      const h = Math.max(1, Math.abs(yAt(v) - zero));
+      const lbl = (b.x && b.x[i] !== undefined) ? b.x[i] : i;
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + w.toFixed(1)
+        + '" height="' + h.toFixed(1) + '" rx="2" class="' + (v >= 0 ? "pos" : "neg") + '">'
+        + "<title>" + esc(String(lbl)) + ": " + esc(String(v)) + "</title></rect>";
+    });
+    let labels = "";
+    (b.x || []).forEach((xv, i) => {
+      if (i % 4 !== 0) return;
+      labels += '<text x="' + (padX + i * bw + bw / 2).toFixed(1) + '" y="' + (H - 7)
+        + '" class="xl">' + esc(String(xv)) + "</text>";
+    });
+    return '<div class="gb-chart">'
+      + (b.title ? '<div class="gb-chart-title">' + esc(b.title) + "</div>" : "")
+      + '<svg viewBox="0 0 ' + W + " " + H + '" class="gbsvg">'
+      + '<line x1="' + padX + '" y1="' + zero.toFixed(1) + '" x2="' + (W - padX) + '" y2="' + zero.toFixed(1) + '" class="axis"/>'
+      + bars + labels + "</svg></div>";
+  }
+
+  function renderBlock(b) {
+    const t = b.type || "text";
+    if (t === "kpis") {
+      const items = (b.items || []).map((it) =>
+        '<div class="gb-kpi"><div class="k-v">' + esc(String(it.value))
+        + (it.unit ? '<span class="k-u">' + esc(it.unit) + "</span>" : "")
+        + '</div><div class="k-l">' + esc(it.label || "") + "</div></div>").join("");
+      return wrap('<div class="gb-kpis">' + items + "</div>");
+    }
+    if (t === "callout") {
+      return wrap('<div class="gb-callout tone-' + esc(b.tone || "info") + '">'
+        + (b.title ? '<div class="gb-callout-title">' + esc(b.title) + "</div>" : "")
+        + '<div class="gb-callout-text">' + md(b.text || "") + "</div></div>");
+    }
+    if (t === "table") {
+      const cols = (b.columns || []).map((c) => "<th>" + esc(c) + "</th>").join("");
+      const rows = (b.rows || []).map((r) =>
+        "<tr>" + r.map((c) => "<td>" + esc(String(c)) + "</td>").join("") + "</tr>").join("");
+      return wrap('<div class="gb-tablewrap"><table class="gb-table">'
+        + (cols ? "<thead><tr>" + cols + "</tr></thead>" : "")
+        + "<tbody>" + rows + "</tbody></table>"
+        + (b.caption ? '<div class="gb-cap">' + esc(b.caption) + "</div>" : "") + "</div>");
+    }
+    if (t === "chart") return wrap(chartSvg(b));
+    if (t === "actions") {
+      const btns = (b.items || []).map((it, i) =>
+        '<button data-run="' + i + '">' + esc(it.label || it.run || "") + "</button>").join("");
+      const box = wrap('<div class="gb-actions">' + btns + "</div>");
+      const host = box.firstChild;
+      (b.items || []).forEach((it, i) => {
+        const btn = host.querySelector('button[data-run="' + i + '"]');
+        if (btn && it.run) btn.addEventListener("click", () => submitText(it.run));
+      });
+      return box;
+    }
+    if (t === "checklist") {
+      const li = (b.items || []).map((it) => {
+        const done = it.done || it.checked;
+        return '<li class="gb-check' + (done ? " done" : "") + '"><span>' + (done ? "☑" : "☐")
+          + "</span><span>" + esc(typeof it === "string" ? it : (it.label || it.text || "")) + "</span></li>";
+      }).join("");
+      return wrap('<div class="gb-checklist">'
+        + (b.title ? '<div class="gb-chart-title">' + esc(b.title) + "</div>" : "")
+        + "<ul>" + li + "</ul></div>");
+    }
+    if (t === "source") return wrap('<div class="gb-source">' + md(b.text || "") + "</div>");
+    if (t === "text") return wrap('<div class="gb-text">' + md(b.text || "") + "</div>");
+    // Unknown type: never drop content silently.
+    return wrap('<div class="gb-text">' + md(b.text || b.title || "") + "</div>"
+      + '<pre class="gb-raw">' + esc(JSON.stringify(b, null, 1)) + "</pre>");
+  }
+
+  function wrap(inner) {
+    const d = document.createElement("div");
+    d.innerHTML = inner;
+    return d;
+  }
+
+  function hydrateBlocks(root) {
+    root.querySelectorAll(".gblocks[data-id]").forEach(async (host) => {
+      if (host.dataset.loaded) return;
+      host.dataset.loaded = "1";
+      try {
+        const r = await fetch("/api/blocks?id=" + encodeURIComponent(host.dataset.id));
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        host.innerHTML = "";
+        (d.blocks || []).forEach((b) => host.appendChild(renderBlock(b)));
+      } catch (err) {
+        host.innerHTML = '<div class="gb-note">Block ' + esc(host.dataset.id)
+          + " could not load — " + esc(err.message) + "</div>";
+      }
+      // Only follow the tail if the reader was already there: a block arriving
+      // after a search jump must not drag the view back to the bottom.
+      if (atBottom()) el.messages.scrollTop = el.messages.scrollHeight;
+    });
+  }
+
+  // "::blocks{id=…}" is a genui directive pointing at a stored block set.
+  function extractBlocks(src) {
+    const blocks = [];
+    const text = String(src || "").replace(
+      /^[ \t]*::blocks\{id=["']?([0-9a-fA-F]+)["']?\}[ \t]*$/gm,
+      (_m, id) => { blocks.push(id); return "\u0000B" + (blocks.length - 1) + "\u0000"; });
+    return { text, blocks };
+  }
+
+  function restoreBlocks(html, blocks) {
+    if (!blocks.length) return html;
+    return html.replace(/\u0000B(\d+)\u0000/g, (_m, i) =>
+      '<div class="gblocks" data-id="' + esc(blocks[Number(i)]) + '">'
+      + '<div class="gb-note">Loading block…</div></div>');
+  }
+
+  /* ---------- narrow-screen navigation (tablet / phone) ---------- */
+  function closeNav() { document.body.classList.remove("nav-open"); }
+  $("#navBtn").addEventListener("click", () => document.body.classList.toggle("nav-open"));
+  $("#navScrim").addEventListener("click", closeNav);
+
+  /* ---------- find in conversation ---------- */
+  // Searches the whole transcript in memory, not the rendered window: on a long
+  // session only the last ~80 bubbles exist in the DOM, so a DOM search would
+  // silently miss most of the conversation.
+  let findQ = "";
+  let findHitsArr = [];
+  let findIdx = -1;
+  let findTimer = null;
+
+  function unmark(root) {
+    root.querySelectorAll("mark").forEach((mk) => {
+      const parent = mk.parentNode;
+      if (!parent) return;
+      parent.replaceChild(document.createTextNode(mk.textContent), mk);
+      parent.normalize();
+    });
+  }
+
+  function markIn(root, q) {
+    if (!q) return;
+    const lq = q.toLowerCase();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const targets = [];
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeValue && n.nodeValue.toLowerCase().indexOf(lq) >= 0) targets.push(n);
+    }
+    targets.forEach((t) => {
+      const s = t.nodeValue, low = s.toLowerCase();
+      const frag = document.createDocumentFragment();
+      let i = 0;
+      for (;;) {
+        const at = low.indexOf(lq, i);
+        if (at < 0) { frag.appendChild(document.createTextNode(s.slice(i))); break; }
+        if (at > i) frag.appendChild(document.createTextNode(s.slice(i, at)));
+        const mk = document.createElement("mark");
+        mk.textContent = s.slice(at, at + lq.length);
+        frag.appendChild(mk);
+        i = at + lq.length;
+      }
+      if (t.parentNode) t.parentNode.replaceChild(frag, t);
+    });
+  }
+
+  function applyMarks() {
+    if (!findQ) return;
+    el.messages.querySelectorAll(".msg .text").forEach((t) => markIn(t, findQ));
+  }
+
+  function updateFindCount() {
+    if (!findQ) { el.findCount.textContent = ""; return; }
+    el.findCount.textContent = findHitsArr.length
+      ? (findIdx + 1) + "/" + findHitsArr.length
+      : "0";
+    el.findCount.style.color = findHitsArr.length ? "" : "var(--danger)";
+  }
+
+  function findMatches(q) {
+    const lq = q.toLowerCase();
+    const hits = [];
+    messages.forEach((m, i) => {
+      const t = m.text || "";
+      if (t.toLowerCase().indexOf(lq) >= 0) hits.push(i);
+    });
+    return hits;
+  }
+
+  function gotoFind(i) {
+    if (!findHitsArr.length) { updateFindCount(); return; }
+    findIdx = ((i % findHitsArr.length) + findHitsArr.length) % findHitsArr.length;
+    const mi = findHitsArr[findIdx];
+
+    // The match may sit outside the rendered window — move the window edge to
+    // it. Growing the window instead would render the whole session.
+    const total = messages.length;
+    const count = Math.min(renderWindow, total);
+    const start = renderStart === null
+      ? Math.max(0, total - count)
+      : Math.max(0, Math.min(renderStart, total - count));
+    if ((mi < start || mi >= start + count) && inflight === 0) {
+      renderStart = Math.max(0, Math.min(mi - Math.floor(count / 3), total - count));
+      renderAll();
+      applyMarks();
+    } else {
+      unmark(el.messages);
+      applyMarks();
+    }
+
+    const m = messages[mi];
+    const row = m ? el.messages.querySelector('.msg[data-id="' + CSS.escape(m.id) + '"]') : null;
+    if (row) {
+      row.scrollIntoView({ block: "center" });
+      row.classList.add("s-flash");
+      setTimeout(() => row.classList.remove("s-flash"), 1400);
+    }
+    updateFindCount();
+  }
+
+  function runFind(q) {
+    findQ = q;
+    findHitsArr = q ? findMatches(q) : [];
+    findIdx = -1;
+    unmark(el.messages);
+    if (!q) { updateFindCount(); return; }
+    applyMarks();
+    gotoFind(0);
+  }
+
+  function openFind() {
+    el.findBox.classList.remove("hidden");
+    el.findBtn.style.display = "none";
+    el.findInput.focus();
+    el.findInput.select();
+  }
+
+  function closeFind() {
+    el.findBox.classList.add("hidden");
+    el.findBtn.style.display = "";
+    el.findInput.value = "";
+    findQ = ""; findHitsArr = []; findIdx = -1;
+    unmark(el.messages);
+    updateFindCount();
+  }
+
+  el.findBtn.addEventListener("click", openFind);
+  el.findClose.addEventListener("click", closeFind);
+  el.findNext.addEventListener("click", () => gotoFind(findIdx + 1));
+  el.findPrev.addEventListener("click", () => gotoFind(findIdx - 1));
+  el.findInput.addEventListener("input", () => {
+    clearTimeout(findTimer);
+    const q = el.findInput.value.trim();
+    findTimer = setTimeout(() => runFind(q), 220);
+  });
+  el.findInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (e.shiftKey) gotoFind(findIdx - 1); else gotoFind(findIdx + 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFind();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();          // own finder, not the browser's
+      openFind();
+    } else if (e.key === "Escape" && !el.findBox.classList.contains("hidden")
+               && document.activeElement !== el.findInput) {
+      closeFind();
+    }
+  });
+
+  function md(src) {
+    const fences = [];
+    const ex = extractMedia(src);
+    const medias = ex.medias;
+    const bx = extractBlocks(ex.text);
+    const blocks = bx.blocks;
+    let text = esc(bx.text).replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+      const l = String(lang || "").toLowerCase();
+      if (l === "markdown" || l === "md") return code.replace(/\n$/, "");
+      fences.push('<pre><code>' + code.replace(/\n$/, "") + "</code></pre>");
+      return "\u0000F" + (fences.length - 1) + "\u0000";
+    });
+    text = text.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    text = text.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/(^|[^*\w])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    text = text.replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<em>$2</em>");
+    /* Markdown tables. Without this the pipes reach the line loop as plain text
+       and a four-column table wraps into unreadable mush at bubble width. A run
+       of pipe rows becomes a real table; a separator row marks the header. */
+    const tables = [];
+    {
+      const src2 = text.split("\n");
+      const kept = [];
+      let i = 0;
+      const cellsOf = (l) => l.trim().replace(/^\|/, "").replace(/\|\s*$/, "")
+        .split("|").map((c) => c.trim());
+      while (i < src2.length) {
+        if (!/^\s*\|/.test(src2[i])) { kept.push(src2[i]); i++; continue; }
+        const run = [];
+        while (i < src2.length && /^\s*\|/.test(src2[i])) { run.push(src2[i]); i++; }
+        const rows = run.map(cellsOf);
+        const isSep = (r) => r.length > 0 && r.every((c) => /^:?-{2,}:?$/.test(c));
+        let head = null, body = rows;
+        if (rows.length > 1 && isSep(rows[1])) { head = rows[0]; body = rows.slice(2); }
+        body = body.filter((r) => !isSep(r));
+        if (!body.length) { kept.push.apply(kept, run); continue; }
+        const ncols = Math.max(head ? head.length : 0,
+          body.reduce((n, r) => Math.max(n, r.length), 0));
+        const pad = (r) => { const o = r.slice(); while (o.length < ncols) o.push(""); return o; };
+        const th = head
+          ? "<thead><tr>" + pad(head).map((c) => "<th>" + c + "</th>").join("") + "</tr></thead>"
+          : "";
+        const tb = "<tbody>" + body.map((r) =>
+          "<tr>" + pad(r).map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("") + "</tbody>";
+        tables.push('<div class="gb-tablewrap"><table class="gb-table">' + th + tb + "</table></div>");
+        kept.push("\u0000T" + (tables.length - 1) + "\u0000");
+      }
+      text = kept.join("\n");
+    }
+    const lines = text.split("\n"); const out = []; let inUl = false;
+    for (const ln of lines) {
+      const m = /^[-*]\s+(.*)$/.exec(ln);
+      if (m) {
+        if (!inUl) { out.push('<ul class="tasks">'); inUl = true; }
+        const body = m[1];
+        const task = /^\[([ xX])\]\s+(.*)$/.exec(body);
+        if (task) {
+          const done = task[1].toLowerCase() === "x";
+          out.push('<li class="task' + (done ? " done" : "") + '"><span class="box">'
+            + (done ? "☑" : "☐") + "</span><span>" + task[2] + "</span></li>");
+        } else out.push("<li>" + body + "</li>");
+      } else {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        out.push(ln);
+      }
+    }
+    if (inUl) out.push("</ul>");
+    text = out.join("\n");
+    text = text.split(/\n{2,}/).map((c) => {
+      if (/^\s*<(ul|pre|ol|table|div)/.test(c) || /\u0000[FMBT]\d+\u0000/.test(c)) return c;
+      return "<p>" + c.replace(/\n/g, "<br>") + "</p>";
+    }).join("");
+    text = text.replace(/\u0000F(\d+)\u0000/g, (_m, i) => fences[Number(i)]);
+    text = text.replace(/\u0000T(\d+)\u0000/g, (_m, i) => tables[Number(i)]);
+    text = restoreBlocks(text, blocks);
+    return restoreMedia(text, medias);
+  }
+
+  /* ---------- rendering ---------- */
+  let renderWindow = 80;   // messages rendered at once; a 600-message session hung the tab
+  let renderStart = null;  // null = pin to the tail; a number = that index is the window's left edge
+
+  function renderAll() {
+    el.messages.innerHTML = "";
+    if (!messages.length) {
+      const d = document.createElement("div");
+      d.className = "empty";
+      d.innerHTML = "<b>No messages yet</b><span>Hover any reply and hit ↩, or select text and choose Reply.</span>";
+      el.messages.appendChild(d);
+      return;
+    }
+    const total = messages.length;
+    const count = Math.min(renderWindow, total);
+    // A window has a left edge, not just a length: jumping to a hit 400 messages
+    // back must cost the same as one 4 back, so the edge moves instead of the
+    // window growing.
+    let start = renderStart === null
+      ? Math.max(0, total - count)
+      : Math.max(0, Math.min(renderStart, total - count));
+    if (start > 0) {
+      const btn = document.createElement("button");
+      btn.className = "load-earlier";
+      btn.textContent = "Load " + start + " earlier message" + (start === 1 ? "" : "s");
+      btn.addEventListener("click", () => { renderStart = Math.max(0, start - 150); renderAll(); });
+      el.messages.appendChild(btn);
+    }
+    messages.slice(start, start + count).forEach((m) => el.messages.appendChild(buildMsg(m)));
+    if (start + count < total) {
+      const more = document.createElement("button");
+      more.className = "load-earlier";
+      more.textContent = "Load " + (total - start - count) + " later message"
+        + (total - start - count === 1 ? "" : "s");
+      more.addEventListener("click", () => { renderStart = start + count; renderAll(); });
+      el.messages.appendChild(more);
+    }
+    el.messages.scrollTop = el.messages.scrollHeight;
+  }
+
+  function buildMsg(m) {
+    const row = document.createElement("div");
+    row.className = "msg role-" + (m.role === "user" ? "user" : "assistant");
+    row.dataset.id = m.id;
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+
+    // Hermes stores a compaction summary as a role='user' message of ~300k
+    // characters. Rendering that as his own bubble is both wrong (he did not
+    // write it) and unusable (it buries the conversation), so it becomes a
+    // collapsed card and the body is only rendered when asked for.
+    const isCompaction = m.role === "user" && /^\s*\[CONTEXT COMPACTION/.test(m.text || "");
+    if (isCompaction) {
+      row.className = "msg role-compaction";
+      const kb = Math.round((m.text || "").length / 1024);
+      const head = document.createElement("div");
+      head.className = "cc-head";
+      head.innerHTML = "<span>\u27f3</span><b>Context compaction</b>"
+        + "<span>earlier turns summarised \u00b7 " + kb + "k chars</span>"
+        + '<button class="cc-toggle">Show</button>';
+      const body = document.createElement("div");
+      body.className = "text cc-body hidden";
+      const toggle = head.querySelector(".cc-toggle");
+      let filled = false;
+      const doToggle = (e) => {
+        if (e) e.stopPropagation();
+        if (!filled) { body.innerHTML = md(m.text); hydrateBlocks(body); filled = true; }
+        const nowHidden = body.classList.toggle("hidden");
+        toggle.textContent = nowHidden ? "Show" : "Hide";
+      };
+      toggle.addEventListener("click", doToggle);
+      head.addEventListener("click", doToggle);
+      bubble.appendChild(head);
+      bubble.appendChild(body);
+      const cmeta = document.createElement("div");
+      cmeta.className = "meta";
+      cmeta.innerHTML = '<span class="time">' + esc(m.at || "") + "</span>";
+      bubble.appendChild(cmeta);
+      row.appendChild(bubble);
+      return row;
+    }
+
+    if (m.quote && m.quote.text) {
+      const q = document.createElement("div");
+      q.className = "quote";
+      q.dataset.target = m.quote.id || "";
+      q.innerHTML = "<b>" + esc(m.quote.role === "assistant" ? "Awang" : "You") + "</b>"
+                  + esc(preview(m.quote.text, 160));
+      q.title = "Jump to quoted message";
+      q.addEventListener("click", () => jumpTo(q.dataset.target));
+      bubble.appendChild(q);
+    }
+
+    const txt = document.createElement("div");
+    txt.className = "text";
+    if (m.role === "user") {
+      const ux = extractMedia(m.text);
+      txt.innerHTML = restoreMedia(esc(ux.text).replace(/\n/g, "<br>"), ux.medias);
+    } else {
+      txt.innerHTML = md(m.text);
+    }
+    bubble.appendChild(txt);
+    hydrateBlocks(txt);
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.innerHTML = '<span class="time">' + esc(m.at || "") + "</span>";
+    bubble.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const btn = document.createElement("button");
+    btn.className = "reply-btn";
+    btn.textContent = "↩";
+    btn.title = "Reply to this message";
+    btn.addEventListener("click", (e) => { e.stopPropagation(); startReply(m, m.text); });
+    actions.appendChild(btn);
+
+    if (m.role === "user") { row.appendChild(actions); row.appendChild(bubble); }
+    else { row.appendChild(bubble); row.appendChild(actions); }
+    return row;
+  }
+
+  function jumpTo(id) {
+    if (!id) return;
+    const t = el.messages.querySelector('.msg[data-id="' + CSS.escape(id) + '"]');
+    if (!t) return;
+    t.scrollIntoView({ block: "center", behavior: "smooth" });
+    const b = t.querySelector(".bubble");
+    if (b) { b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash"); }
+  }
+
+  /* ---------- live painting (throttled; authoritative render on done) ---------- */
+  const liveText = new WeakMap();
+  const liveTimer = new WeakMap();
+
+  function paintLive(bubble, chunk) {
+    liveText.set(bubble, (liveText.get(bubble) || "") + chunk);
+    if (liveTimer.get(bubble)) return;
+    liveTimer.set(bubble, setTimeout(() => {
+      liveTimer.set(bubble, null);
+      const full = liveText.get(bubble) || "";
+      let node = bubble.querySelector(".text.live");
+      if (!node) {
+        // append, never innerHTML: the activity card and tool chips live here too
+        node = document.createElement("div");
+        node.className = "text live";
+        bubble.appendChild(node);
+      }
+      node.textContent = full;
+      el.messages.scrollTop = el.messages.scrollHeight;
+    }, 120));
+  }
+  function stopLive(bubble) {
+    const t = liveTimer.get(bubble);
+    if (t) { clearTimeout(t); liveTimer.set(bubble, null); }
+  }
+
+  // ---- live activity card: what it is doing, for how long, which tools ran
+  let liveStart = 0, liveTick = null, liveToolCount = 0, typicalMs = null, liveStep = 0;
+
+  function startClock() {
+    liveStart = performance.now();
+    liveToolCount = 0;
+    liveStep = 0;
+    if (liveTick) clearInterval(liveTick);
+    liveTick = setInterval(tickClock, 250);
+    tickClock();
+  }
+
+  function tickClock() {
+    const secs = Math.floor((performance.now() - liveStart) / 1000);
+    const mmss = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+    const parts = [mmss];
+    if (typicalMs) parts.push("usually ~" + Math.round(typicalMs / 1000) + "s");
+    if (liveStep) parts.push("step " + liveStep);
+    if (liveToolCount) parts.push(liveToolCount + (liveToolCount === 1 ? " tool" : " tools"));
+    el.status.textContent = "● " + parts.join("  ·  ");
+    el.status.style.color = "";
+    document.querySelectorAll(".act-time").forEach((n) => { n.textContent = mmss; });
+  }
+
+  function stopClock() {
+    if (liveTick) { clearInterval(liveTick); liveTick = null; }
+    el.status.textContent = "";
+  }
+
+  function typicalDuration(msgs) {
+    const d = [];
+    for (let i = 1; i < msgs.length; i++) {
+      if (msgs[i].role === "assistant" && msgs[i - 1].role === "user" && msgs[i].ts && msgs[i - 1].ts) {
+        const ms = (msgs[i].ts - msgs[i - 1].ts) * 1000;
+        if (ms > 2000 && ms < 900000) d.push(ms);
+      }
+    }
+    if (!d.length) return null;
+    d.sort((a, b) => a - b);
+    return d[Math.floor(d.length / 2)];
+  }
+
+  function addLiveBubble(label) {
+    const row = document.createElement("div");
+    row.className = "msg role-assistant";
+    row.dataset.id = "live";
+    row.innerHTML =
+      '<div class="bubble">' +
+        '<details class="think hidden" open><summary>Thinking</summary><div class="think-body"></div></details>' +
+        '<div class="activity"><span class="spin"></span>' +
+          '<span class="act-label"></span><span class="act-time">0:00</span></div>' +
+        '<div class="tools"></div>' +
+      '</div>';
+    el.messages.appendChild(row);
+    const bubble = row.querySelector(".bubble");
+    bubble._actLabel = bubble.querySelector(".act-label");
+    bubble._actTime = bubble.querySelector(".act-time");
+    bubble._think = bubble.querySelector(".think");
+    bubble._thinkBody = bubble.querySelector(".think-body");
+    bubble._tools = bubble.querySelector(".tools");
+    if (label) bubble._actLabel.textContent = label;
+    el.messages.scrollTop = el.messages.scrollHeight;
+    return bubble;
+  }
+
+  function setActivity(bubble, label) {
+    if (bubble._actLabel && label) bubble._actLabel.textContent = label;
+  }
+
+  function addReasoning(bubble, text) {
+    if (!bubble._think || !text) return;
+    bubble._think.classList.remove("hidden");
+    bubble._actLabel && (bubble._actLabel.textContent = "Thinking…");
+    bubble._thinkBody.textContent += text;
+    bubble._thinkBody.scrollTop = bubble._thinkBody.scrollHeight;
+    el.messages.scrollTop = el.messages.scrollHeight;
+  }
+
+  function addChip(bubble, ev) {
+    if (!bubble._tools) return;
+    let chip = ev.id ? bubble.querySelector('.chip[data-id="' + CSS.escape(ev.id) + '"]') : null;
+    if (!chip) {
+      chip = document.createElement("div");
+      chip.className = "chip";
+      if (ev.id) chip.dataset.id = ev.id;
+      chip.innerHTML = "<span>" + esc(ev.emoji || "•") + "</span>"
+        + '<span class="cname">' + esc(ev.tool || "tool") + "</span>"
+        + '<span class="cprev">' + esc(ev.preview || "") + "</span>";
+      bubble._tools.appendChild(chip);
+      if (ev.phase === "start") liveToolCount++;
+    }
+    if (ev.phase === "done") {
+      chip.classList.add("done");
+      if (!chip.querySelector(".ok, .err")) {
+        const mark = document.createElement("span");
+        mark.className = ev.ok === false ? "err" : "ok";
+        mark.textContent = ev.ok === false ? "✕" : "✓";
+        chip.appendChild(mark);
+      }
+    }
+    el.messages.scrollTop = el.messages.scrollHeight;
+  }
+
+  /* ---------- approval / clarify ---------- */
+  const CHOICE_LABEL = {
+    once: "Allow once", session: "Allow for session",
+    always: "Always allow", deny: "Deny",
+  };
+
+  function promptCard(sessionId, p) {
+    const card = document.createElement("div");
+    card.className = "approval";
+    card.dataset.promptId = p.prompt_id || "";
+    const isClarify = (p.kind || "approval") === "clarify";
+    card.innerHTML =
+      '<div class="ap-head">' + (isClarify ? "❓ Awang asks" : "⚠️ Approval required") + "</div>"
+      + (p.command ? '<div class="ap-cmd">' + esc(p.command) + "</div>" : "")
+      + (p.question ? '<div class="ap-q">' + esc(p.question) + "</div>" : "");
+
+    const finish = (msg, ok) => {
+      card.classList.add("done");
+      const actions = card.querySelector(".ap-btns, .ap-in");
+      if (actions) actions.remove();
+      const note = document.createElement("div");
+      note.className = "ap-note";
+      note.textContent = msg;
+      if (!ok) note.style.color = "var(--danger)";
+      card.appendChild(note);
+    };
+
+    const send = async (payload) => {
+      const actions = card.querySelector(".ap-btns, .ap-in");
+      if (actions) actions.querySelectorAll("button, input").forEach((n) => (n.disabled = true));
+      try {
+        const r = await fetch("/api/respond", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId, prompt_id: p.prompt_id,
+            kind: p.kind || "approval", generation: p.generation, ...payload,
+          }),
+        });
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        finish(payload.answer !== undefined
+          ? "Answered"
+          : "Answered — " + (CHOICE_LABEL[payload.choice] || payload.choice), true);
+      } catch (err) {
+        if (actions) actions.querySelectorAll("button, input").forEach((n) => (n.disabled = false));
+        finish("Failed: " + err.message, false);
+      }
+    };
+
+    if (isClarify) {
+      const box = document.createElement("div");
+      box.className = "ap-in";
+      box.innerHTML = '<input placeholder="Type your answer…"><button class="primary">Send</button>';
+      const input = box.querySelector("input");
+      const go = () => { const v = input.value.trim(); if (v) send({ answer: v }); };
+      box.querySelector("button").addEventListener("click", go);
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+      card.appendChild(box);
+      setTimeout(() => input.focus(), 60);
+    } else {
+      const btns = document.createElement("div");
+      btns.className = "ap-btns";
+      const choices = (p.choices && p.choices.length) ? p.choices : ["once", "session", "always", "deny"];
+      choices.forEach((c) => {
+        const b = document.createElement("button");
+        b.textContent = CHOICE_LABEL[c] || c;
+        if (c === "once") b.classList.add("primary");
+        if (c === "deny") b.classList.add("deny");
+        b.addEventListener("click", () => send({ choice: c }));
+        btns.appendChild(b);
+      });
+      card.appendChild(btns);
+    }
+    return card;
+  }
+
+  /* ---------- reply ---------- */
+  function startReply(m, text) {
+    replyTarget = { id: m.id, text: text || m.text, role: m.role, at: m.at };
+    el.rbWho.textContent = "Replying to " + (m.role === "assistant" ? "Awang" : "yourself");
+    el.rbText.textContent = preview(replyTarget.text, 110);
+    el.replyBar.classList.remove("hidden");
+    el.input.focus();
+    hideSelPop();
+  }
+  function clearReply() { replyTarget = null; el.replyBar.classList.add("hidden"); }
+  el.rbCancel.addEventListener("click", clearReply);
+
+  /* ---------- selection popup ---------- */
+  function hideSelPop() { el.selPop.classList.add("hidden"); }
+  document.addEventListener("mouseup", (e) => {
+    if (el.selPop.contains(e.target)) return;
+    setTimeout(() => {
+      const sel = window.getSelection();
+      const text = sel ? sel.toString().trim() : "";
+      if (!text) { hideSelPop(); return; }
+      let node = sel.anchorNode;
+      if (node && node.nodeType === 3) node = node.parentElement;
+      const row = node && node.closest ? node.closest(".msg") : null;
+      if (!row) { hideSelPop(); return; }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) { hideSelPop(); return; }
+      el.selPop.dataset.msg = row.dataset.id;
+      el.selPop.dataset.text = text;
+      el.selPop.style.left = Math.max(60, Math.min(window.innerWidth - 60, rect.left + rect.width / 2)) + "px";
+      el.selPop.style.top = Math.max(40, rect.top - 8) + "px";
+      el.selPop.classList.remove("hidden");
+    }, 0);
+  });
+  document.addEventListener("mousedown", (e) => { if (!el.selPop.contains(e.target)) hideSelPop(); });
+  el.selReply.addEventListener("click", () => {
+    const m = messages.find((x) => x.id === el.selPop.dataset.msg);
+    const text = el.selPop.dataset.text || "";
+    if (m) startReply(m, text);
+    const s = window.getSelection(); if (s) s.removeAllRanges();
+  });
+
+  /* ---------- sessions ---------- */
+  async function loadSessions() {
+    try {
+      const r = await fetch("/api/sessions");
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      sessions = d.sessions || [];
+      renderSessions();
+      el.conn.textContent = sessions.length + " sessions";
+      el.connDot.classList.remove("off");
+    } catch (err) {
+      el.conn.textContent = "gateway error";
+      el.connDot.classList.add("off");
+      el.liveHint.textContent = String(err.message).slice(0, 80);
+    }
+  }
+
+  let cronOpen = false;
+
+  function renderSessions() {
+    el.chatList.innerHTML = "";
+    const q = filterText.trim().toLowerCase();
+    const match = (s) => !q || ((s.title || "") + " " + (s.source || "") + " " + (s.cwd || ""))
+      .toLowerCase().includes(q);
+    const all = sessions.filter(match);
+    const human = all.filter((s) => s.group !== "cron");
+    const cron = all.filter((s) => s.group === "cron");
+
+    if (!all.length) {
+      const d = document.createElement("div");
+      d.style.cssText = "color:var(--muted);font-size:12px;padding:12px 10px";
+      d.textContent = q ? "No session matches “" + filterText + "”" : "No sessions";
+      el.chatList.appendChild(d);
+      return;
+    }
+
+    const head = (label, n) => {
+      const h = document.createElement("div");
+      h.className = "sec-head";
+      h.innerHTML = "<span>" + label + "</span><span>" + n + "</span>";
+      return h;
+    };
+
+    const row = (s) => {
+      const d = document.createElement("div");
+      d.className = "chat-item" + (s.id === current ? " active" : "");
+      const badge = s.source === "gui" ? '<span class="badge gui">desktop</span>'
+                  : s.source === "telegram" ? '<span class="badge gui">telegram</span>'
+                  : s.source === "cron" ? '<span class="badge">cron</span>'
+                  : "";
+      const ws = s.cwd && !/^\/(Users|home)\/[^\/]+\/?$/.test(s.cwd)
+        ? '<span class="badge">' + esc(s.cwd.split("/").pop()) + "</span>" : "";
+      d.innerHTML = '<span class="t">' + esc(s.title || "(untitled)") + "</span>"
+        + '<span class="c">'
+        + (s.running ? '<span class="live-dot"></span><span>working…</span>' : "")
+        + badge + ws + "<span>" + (s.count || 0) + " msgs</span></span>";
+      d.addEventListener("click", () => openSession(s.id));
+      return d;
+    };
+
+    if (human.length) {
+      el.chatList.appendChild(head("Sessions", human.length));
+      human.forEach((s) => el.chatList.appendChild(row(s)));
+    }
+    if (cron.length) {
+      const h = document.createElement("div");
+      h.className = "sec-head clickable";
+      h.innerHTML = "<span>" + (cronOpen ? "▾" : "▸") + " Cron runs</span><span>" + cron.length + "</span>";
+      h.addEventListener("click", () => { cronOpen = !cronOpen; renderSessions(); });
+      el.chatList.appendChild(h);
+      if (cronOpen) cron.forEach((s) => el.chatList.appendChild(row(s)));
+    }
+  }
+
+  async function openSession(id) {
+    current = id;
+    closeNav();                           // a tapped session should reveal the chat
+    sig = "";                             // re-baseline: what we show is current
+    el.newPill.classList.add("hidden");
+    findQ = ""; findHitsArr = []; findIdx = -1;   // a stale query would point at the old session
+    el.findInput.value = "";
+    updateFindCount();
+    messages = []; replyTarget = null;
+    clearReply();
+    el.replyBar.classList.add("hidden");
+    el.chatTitle.textContent = "Loading…";
+    renderSessions();
+    try {
+      const r = await fetch("/api/open", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: id }),
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      currentMeta = d;
+      messages = d.messages || [];
+      renderWindow = 80;                       // start at the tail; load earlier on demand
+      renderStart = null;
+      typicalMs = typicalDuration(messages);   // ETA baseline from this session's own history
+      const s = sessions.find((x) => x.id === id);
+      el.chatTitle.textContent = (s && s.title) || d.title || "(untitled)";
+      renderAll();
+      // A turn may already be blocked on an approval — surface it on open,
+      // otherwise reloading strands the run with no way to answer.
+      if (d.prompts && d.prompts.length) {
+        d.prompts.forEach((p) => {
+          const c = promptCard(id, p);
+          c.style.margin = "10px auto";
+          el.messages.appendChild(c);
+        });
+        el.messages.scrollTop = el.messages.scrollHeight;
+      }
+      // If a turn is already running anywhere, join it.
+      if (d.running) attachLive(id);
+      else { detachLive(); el.liveHint.textContent = ""; }
+    } catch (err) {
+      el.chatTitle.textContent = "Open failed";
+      el.messages.innerHTML = '<div class="empty"><b>Could not open session</b><span>' + esc(err.message) + "</span></div>";
+    }
+  }
+
+  /* ---------- live attach: watch a turn started anywhere ---------- */
+  function detachLive() {
+    if (liveES) { liveES.close(); liveES = null; }
+  }
+
+  function attachLive(id) {
+    detachLive();
+    const bubble = addLiveBubble("A turn is running");
+    let acc = "";
+    startClock();
+    el.liveHint.textContent = "watching a live turn";
+    liveES = new EventSource("/api/stream?session=" + encodeURIComponent(id));
+    liveES.onmessage = (e) => {
+      let ev;
+      try { ev = JSON.parse(e.data); } catch { return; }
+      if (ev.event === "delta" && ev.text) {
+        acc += ev.text;
+        setActivity(bubble, "Writing…");
+        paintLive(bubble, ev.text);
+      } else if (ev.event === "reasoning" && ev.text) {
+        addReasoning(bubble, ev.text);
+      } else if (ev.event === "step") {
+        liveStep = ev.n || liveStep;
+        tickClock();
+      } else if (ev.event === "toolgen") {
+        setActivity(bubble, "Preparing " + (ev.tool || "tool") + "…");
+      } else if (ev.event === "tool") {
+        addChip(bubble, ev);
+        if (ev.phase === "start") setActivity(bubble, "Running " + (ev.tool || "tool") + "…");
+        else setActivity(bubble, "Thinking…");
+      } else if (ev.event === "notice" && ev.text) {
+        setActivity(bubble, ev.text.slice(0, 70));
+      } else if (ev.event === "needs_input") {
+        setActivity(bubble, ev.kind === "clarify" ? "Waiting for your answer" : "Waiting for your approval");
+        bubble.appendChild(promptCard(id, ev));
+        el.messages.scrollTop = el.messages.scrollHeight;
+      } else if (ev.event === "done") {
+        stopLive(bubble);
+        stopClock();
+        const row = bubble.closest(".msg");
+        if (row) row.remove();
+        detachLive();
+        el.liveHint.textContent = "";
+        openSession(id);           // pull the settled transcript
+      } else if (ev.event === "error") {
+        stopLive(bubble);
+        stopClock();
+        bubble.innerHTML = '<div class="text" style="color:var(--danger)">⚠️ ' + esc(ev.error) + "</div>";
+        detachLive();
+      } else if (ev.event === "gap") {
+        stopClock();
+        detachLive(); openSession(id);
+      }
+    };
+    liveES.onerror = () => { el.liveHint.textContent = "live stream ended"; stopClock(); detachLive(); };
+  }
+
+  /* ---------- sending ---------- */
+  function autoGrow() {
+    el.input.style.height = "auto";
+    el.input.style.height = Math.min(el.input.scrollHeight, 190) + "px";
+  }
+  el.input.addEventListener("input", autoGrow);
+  el.input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    if (e.key === "Escape" && replyTarget) clearReply();
+  });
+  el.send.addEventListener("click", send);
+  el.refresh.addEventListener("click", () => {
+    loadSessions();
+    if (current) refreshNow(current, "");
+    checkBuild();
+  });
+  el.messages.addEventListener("click", (e) => {
+    const img = e.target.closest && e.target.closest(".media-img");
+    if (img && img.src) window.open(img.src, "_blank");
+  });
+  el.search.addEventListener("input", () => { filterText = el.search.value; renderSessions(); });
+
+  el.stop.addEventListener("click", async () => {
+    if (!current) return;
+    try {
+      await fetch("/api/interrupt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: current, generation }),
+      });
+    } catch {}
+  });
+
+  async function send() {
+    const text = el.input.value.trim();
+    if (!text || !current) return;
+    const quote = replyTarget;
+
+    // Sending while a turn runs is allowed: the owner queues the admission and
+    // runs it when the current one settles. Refusing it left the typed text
+    // sitting in the box, which read as "nothing happened".
+    const queued = inflight > 0;
+
+    el.input.value = ""; autoGrow(); clearReply();
+    if (!queued) detachLive();
+
+    inflight++;
+    if (inflight === 1) startClock();
+
+    const tmp = { id: "tmp_" + Date.now(), role: "user", text, at: new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}), quote: quote ? { ...quote } : null };
+    messages.push(tmp);
+    const e0 = el.messages.querySelector(".empty"); if (e0) e0.remove();
+    el.messages.appendChild(buildMsg(tmp));
+    el.messages.scrollTop = el.messages.scrollHeight;
+
+    const bubble = addLiveBubble(queued ? "Queued — starts after the current reply" : "Starting…");
+    let acc = "";
+
+    try {
+      const res = await fetch("/api/send", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: current, text, quote }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(j.error || "send failed");
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+          if (ev.event === "delta" && ev.text) {
+            acc += ev.text;
+            setActivity(bubble, "Writing…");
+            paintLive(bubble, ev.text);
+          } else if (ev.event === "reasoning" && ev.text) {
+            addReasoning(bubble, ev.text);
+          } else if (ev.event === "step") {
+            liveStep = ev.n || liveStep;
+            tickClock();
+          } else if (ev.event === "toolgen") {
+            setActivity(bubble, "Preparing " + (ev.tool || "tool") + "…");
+          } else if (ev.event === "tool") {
+            addChip(bubble, ev);
+            if (ev.phase === "start") setActivity(bubble, "Running " + (ev.tool || "tool") + "…");
+            else setActivity(bubble, "Thinking…");
+          } else if (ev.event === "notice" && ev.text) {
+            setActivity(bubble, ev.text.slice(0, 70));
+          } else if (ev.event === "needs_input") {
+            setActivity(bubble, ev.kind === "clarify" ? "Waiting for your answer" : "Waiting for your approval");
+            bubble.appendChild(promptCard(current, ev));
+            el.messages.scrollTop = el.messages.scrollHeight;
+          } else if (ev.event === "start") {
+            generation = ev.generation || generation;
+            el.stop.classList.remove("hidden");
+          }
+          else if (ev.event === "done") {
+            stopLive(bubble);
+            const row = bubble.closest(".msg"); if (row) row.remove();
+            detachLive();
+            // Only the LAST outstanding send may reload the transcript —
+            // otherwise it erases a reply that is still queued behind it.
+            if (inflight <= 1) await openSession(current);
+          } else if (ev.event === "error") {
+            stopLive(bubble);
+            bubble.innerHTML = '<div class="text" style="color:var(--danger)">⚠️ ' + esc(ev.error) + "</div>";
+          }
+        }
+      }
+    } catch (err) {
+      stopLive(bubble);
+      bubble.innerHTML = '<div class="text" style="color:var(--danger)">⚠️ ' + esc(err.message) + "</div>";
+    } finally {
+      inflight = Math.max(0, inflight - 1);
+      if (inflight === 0) {
+        el.stop.classList.add("hidden");
+        stopClock();
+      }
+      el.input.focus();
+    }
+  }
+
+  /* ---------- theme ---------- */
+  const THEME_KEY = "serambi-theme";
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem(THEME_KEY, t);
+    if (el.themeBtn) {
+      // The icon shows what you'll get, not what you're in.
+      el.themeBtn.textContent = t === "dark" ? "☀" : "☾";
+      el.themeBtn.title = t === "dark" ? "Switch to light mode" : "Switch to dark mode";
+    }
+  }
+  applyTheme(localStorage.getItem(THEME_KEY)
+    || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  el.themeBtn.addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  });
+
+  /* ---------- boot ---------- */
+  loadSessions().then(() => {
+    const first = sessions.find((s) => s.running) || sessions[0];
+    if (first) openSession(first.id);
+  });
+  setInterval(() => { if (!document.hidden) loadSessions(); }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { sig = ""; pollOnce(); loadSessions(); }  // catch up on return
+  });
+  startPoll();
+
+  // Installable on the home screen. Registration fails harmlessly on plain
+  // HTTP (iOS installs fine without a worker; Android needs HTTPS for a true
+  // install rather than a bookmark shortcut).
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>

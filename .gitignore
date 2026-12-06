@@ -1,0 +1,29 @@
+# local configuration and secrets — never commit these
+config.env
+config.*.env
+.access-token
+
+# runtime state
+*.log
+*.state
+crash.log
+data/
+out/
+
+# android build artefacts and signing material
+*.keystore
+*.jks
+*.apk
+*.idsig
+*.class
+*.dex
+android/out/
+android/build/
+android/res.zip
+
+# python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store

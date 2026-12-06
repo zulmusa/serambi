@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__LABEL__.panel</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>-u</string>
+    <string>PYTHONPATH</string>
+    <string>__VENV__</string>
+    <string>__APP_DIR__/server_gw.py</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SERAMBI_HOME</key>
+    <string>__DATA_DIR__</string>
+    <key>SERAMBI_PORT</key>
+    <string>__PORT__</string>
+    <key>SERAMBI_HOST</key>
+    <string>__HOST__</string>
+    <key>SERAMBI_IDLE_EXIT_S</key>
+    <string>__IDLE__</string>
+  </dict>
+
+  <key>WorkingDirectory</key>
+  <string>__APP_DIR__</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>__DATA_DIR__/panel.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__DATA_DIR__/panel.err.log</string>
+
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>

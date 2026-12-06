@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# Install Serambi on this machine.
+#
+# Writes config.env, renders the launch agents, and starts the panel. It looks
+# for Hermes rather than assuming where it is, refuses to guess a python, and
+# never writes a path that only makes sense on someone else's machine.
+#
+#   ./scripts/install.sh                     interactive
+#   ./scripts/install.sh --yes --port 8791   unattended (CI, scripted setup)
+#   ./scripts/install.sh --no-tunnel         skip the Tailscale option entirely
+set -eu
+
+SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+LA="$HOME/Library/LaunchAgents"
+
+PORT=8791
+HOST=127.0.0.1
+DATA="${SERAMBI_HOME:-$HOME/.serambi}"
+PREFIX="com.serambi"
+VENV=""
+TUNNEL=""
+LAUNCHD=1
+ASSUME_YES=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port)       PORT="$2"; shift 2 ;;
+    --host)       HOST="$2"; shift 2 ;;
+    --data-dir)   DATA="$2"; shift 2 ;;
+    --label)      PREFIX="$2"; shift 2 ;;
+    --venv)       VENV="$2"; shift 2 ;;
+    --tunnel)     TUNNEL=1; shift ;;
+    --no-tunnel)  TUNNEL=0; shift ;;
+    --no-launchd) LAUNCHD=0; shift ;;
+    --yes|-y)     ASSUME_YES=1; shift ;;
+    -h|--help)    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+done
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf '%s\n' "$*" >&2; exit 1; }
+ask()  { # ask <prompt> <default>
+  local reply
+  if [ "$ASSUME_YES" = "1" ]; then printf '%s' "$2"; return; fi
+  printf '%s [%s]: ' "$1" "$2" >&2
+  read -r reply || true
+  printf '%s' "${reply:-$2}"
+}
+
+say ""
+say "Serambi — installer"
+say "======================"
+say ""
+
+# ---------------------------------------------------------------- 1. Hermes
+say "[1/5] Finding Hermes Agent…"
+if [ -z "$VENV" ]; then
+  if [ -n "${SERAMBI_VENV_PY:-}" ] && [ -x "${SERAMBI_VENV_PY}" ]; then
+    VENV="$SERAMBI_VENV_PY"
+  else
+    for p in "$HOME"/.hermes/installs/*/environments/*/venv/bin/python; do
+      [ -x "$p" ] && { VENV="$p"; break; }
+    done
+  fi
+fi
+
+[ -n "$VENV" ] || die \
+"  No Hermes environment found.
+
+  Serambi is a panel FOR Hermes Agent — it drives Hermes' gateway, so Hermes
+  must be installed and working first:
+     https://github.com/NousResearch/hermes-agent
+
+  If Hermes is installed somewhere unusual, pass the python that runs it:
+     ./scripts/install.sh --venv /path/to/venv/bin/python"
+
+[ -x "$VENV" ] || die "  Not executable: $VENV"
+env -u PYTHONPATH "$VENV" -c "import hermes_cli.gateway_client" 2>/dev/null || die \
+"  That python cannot import hermes_cli.gateway_client.
+
+     $VENV
+
+  Pass the python from Hermes' own environment venv (not a system python,
+  not the launcher shim)."
+say "  ✓ $VENV"
+
+HERMES_DB="${SERAMBI_STATE_DB:-$HOME/.hermes/state.db}"
+if [ -f "$HERMES_DB" ]; then
+  say "  ✓ state.db at $HERMES_DB"
+else
+  say "  ! no state.db at $HERMES_DB — the panel will start empty."
+  say "    Set SERAMBI_STATE_DB in config.env if Hermes keeps it elsewhere."
+fi
+
+# ---------------------------------------------------------------- 2. choices
+say ""
+say "[2/5] Settings"
+if [ "$ASSUME_YES" = "0" ]; then
+  PORT=$(ask "  Port" "$PORT")
+  DATA=$(ask "  Data directory (token, logs, settings)" "$DATA")
+fi
+say "  port      : $PORT"
+say "  data dir  : $DATA"
+say "  bind      : $HOST"
+say "  launchd   : $([ "$LAUNCHD" = 1 ] && echo yes || echo skipped)"
+
+mkdir -p "$DATA" "$LA"
+chmod 700 "$DATA" 2>/dev/null || true
+
+# ---------------------------------------------------------------- 3. config
+say ""
+say "[3/5] Writing config.env"
+CFG="${SERAMBI_CONFIG:-$SELF/config.env}"
+mkdir -p "$(dirname "$CFG")"
+{
+  printf '# Written by scripts/install.sh on %s\n' "$(date '+%Y-%m-%d %H:%M')"
+  printf '# Safe to edit; re-run install.sh to regenerate the launch agents.\n'
+  printf 'SERAMBI_HOME=%s\n' "$DATA"
+  printf 'SERAMBI_PORT=%s\n' "$PORT"
+  printf 'SERAMBI_HOST=%s\n' "$HOST"
+  printf 'SERAMBI_IDLE_EXIT_S=0\n'
+  printf 'SERAMBI_VENV_PY=%s\n' "$VENV"
+  [ -n "${SERAMBI_STATE_DB:-}" ] && printf 'SERAMBI_STATE_DB=%s\n' "$SERAMBI_STATE_DB"
+} >"$CFG"
+chmod 600 "$CFG"
+say "  ✓ $CFG"
+
+# a token is generated on first run; do not overwrite one that exists
+if [ -f "$DATA/.access-token" ]; then
+  say "  ✓ existing access token kept (paired devices stay paired)"
+fi
+
+# ---------------------------------------------------------------- 4. agents
+say ""
+say "[4/5] Launch agents"
+render() { # render <template> <destination> [extra sed args...]
+  local tmpl="$1" dest="$2"; shift 2
+  sed -e "s|__LABEL__|$PREFIX|g" \
+      -e "s|__VENV__|$VENV|g" \
+      -e "s|__APP_DIR__|$SELF|g" \
+      -e "s|__DATA_DIR__|$DATA|g" \
+      -e "s|__PORT__|$PORT|g" \
+      -e "s|__HOST__|$HOST|g" \
+      -e "s|__IDLE__|0|g" \
+      "$@" "$tmpl" >"$dest"
+  chmod 644 "$dest"
+}
+
+render "$SELF/templates/panel.plist.tmpl" "$LA/$PREFIX.panel.plist"
+say "  ✓ $PREFIX.panel.plist"
+
+TS_BIN=$(command -v tailscaled 2>/dev/null || true)
+TSCLI=$(command -v tailscale 2>/dev/null || true)
+[ -z "$TS_BIN" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscaled ] && \
+  TS_BIN=/opt/homebrew/opt/tailscale/bin/tailscaled
+[ -z "$TSCLI" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscale ] && \
+  TSCLI=/opt/homebrew/opt/tailscale/bin/tailscale
+
+if [ -z "$TUNNEL" ]; then
+  if [ -n "$TS_BIN" ]; then TUNNEL=$(ask "  Publish over Tailscale (remote access)?" "y"); else TUNNEL=0; fi
+  case "$TUNNEL" in y|Y|yes) TUNNEL=1 ;; *) TUNNEL=0 ;; esac
+fi
+
+TS_STATE="$DATA/tailscale"
+TS_SOCK="$TS_STATE/tailscaled.sock"
+if [ "$TUNNEL" = "1" ]; then
+  if [ -z "$TS_BIN" ]; then
+    say "  ! tailscaled not installed. Install it first:"
+    say "      brew install tailscale        (macOS)"
+    TUNNEL=0
+  else
+    mkdir -p "$TS_STATE"
+    render "$SELF/templates/tunnel.plist.tmpl" "$LA/$PREFIX.tunnel.plist" \
+      -e "s|__TAILSCALED__|$TS_BIN|g" \
+      -e "s|__TS_STATE__|$TS_STATE|g" \
+      -e "s|__TS_SOCK__|$TS_SOCK|g"
+    render "$SELF/templates/health.plist.tmpl" "$LA/$PREFIX.health.plist" \
+      -e "s|__TAILSCALE__|$TSCLI|g" \
+      -e "s|__TAILSCALED__|$TS_BIN|g" \
+      -e "s|__TS_STATE__|$TS_STATE|g" \
+      -e "s|__TS_SOCK__|$TS_SOCK|g" \
+      -e "s|__HEALTH_PY__|/usr/bin/python3|g"
+    printf 'SERAMBI_TS_SOCK=%s\nSERAMBI_TS_BIN=%s\nSERAMBI_TS_LABEL=%s.tunnel\n' \
+      "$TS_SOCK" "$TSCLI" "$PREFIX" >>"$CFG"
+    say "  ✓ $PREFIX.tunnel.plist"
+    say "  ✓ $PREFIX.health.plist"
+  fi
+fi
+
+if [ "$LAUNCHD" = "1" ]; then
+  for f in "$LA/$PREFIX".*.plist; do
+    [ -f "$f" ] || continue
+    launchctl unload "$f" 2>/dev/null || true
+    launchctl load -w "$f" 2>/dev/null || say "  ! could not load $(basename "$f")"
+  done
+  say "  ✓ loaded with launchd"
+fi
+
+# ---------------------------------------------------------------- 5. tunnel
+if [ "$TUNNEL" = "1" ]; then
+  say ""
+  say "[5/5] Tailscale"
+  TS="$TSCLI --socket=$TS_SOCK"
+  sleep 3
+  state=$($TS status 2>&1 | head -1 || true)
+  case "$state" in
+    *"Logged out"*|*"NeedsLogin"*|"")
+      say "  This machine is not logged in yet. Run:"
+      say ""
+      say "    $TS up --accept-dns=false"
+      say ""
+      say "  It prints a login URL. Open it, pick any provider, and approve this"
+      say "  device. Then publish the panel:"
+      say ""
+      say "    $TS serve --bg --http=80 http://127.0.0.1:$PORT"
+      say ""
+      say "  Your panel will be at http://<this-machine>.<your-tailnet>.ts.net"
+      ;;
+    *)
+      say "  ✓ tunnel is up"
+      if ! $TS serve status 2>/dev/null | grep -q "$PORT"; then
+        $TS serve --bg --http=80 "http://127.0.0.1:$PORT" >/dev/null 2>&1 \
+          && say "  ✓ published on port 80 of the tailnet" || say "  ! could not publish"
+      else
+        say "  ✓ already published"
+      fi
+      say "  address: http://$($TS status --json 2>/dev/null \
+        | /usr/bin/python3 -c "import json,sys;print((json.load(sys.stdin).get('Self') or {}).get('DNSName','').rstrip('.'))" 2>/dev/null)"
+      ;;
+  esac
+fi
+
+# ---------------------------------------------------------------- summary
+say ""
+say "Done."
+say ""
+say "  start / open : $SELF/bin/serambi"
+say "  LAN + pair   : $SELF/bin/serambi --lan --pair"
+say "  check it     : $SELF/bin/serambi --doctor"
+say "  stop         : $SELF/bin/serambi --stop"
+say ""
+say "Add bin/ to PATH if you want to run 'serambi' from anywhere:"
+say "  export PATH=\"$SELF/bin:\$PATH\""
+say ""
