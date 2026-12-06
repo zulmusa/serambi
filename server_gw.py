@@ -150,14 +150,26 @@ def mint_pair_code() -> dict:
     with _PAIR_LOCK:
         _PAIR["code"] = code
         _PAIR["expires"] = time.time() + PAIR_TTL
+        # Minting is a loopback-only privileged action, so a new code starts from
+        # a clean slate. Without this a lockout earned by earlier guesses follows
+        # the fresh code and makes it look dead on arrival.
+        _PAIR_FAIL["count"] = 0
+        _PAIR_FAIL["until"] = 0.0
     return {"code": code, "expires_in": PAIR_TTL}
 
 
-def redeem_pair_code(code: str) -> bool:
+def redeem_pair_code(code: str):
+    """Trade a pairing code for access.
+
+    Returns (ok, wait_seconds). wait_seconds > 0 means a lockout is in force and
+    nothing — not even the right code — will be accepted until it expires, so the
+    caller must say "too many attempts" rather than "wrong code". Reporting a
+    lockout as a bad code is what makes a correct code look broken.
+    """
     with _PAIR_LOCK:
         now = time.time()
         if now < _PAIR_FAIL["until"]:
-            return False            # still backing off after bad guesses
+            return False, max(1, int(round(_PAIR_FAIL["until"] - now)))
         ok = (bool(_PAIR["code"])
               and secrets.compare_digest(code or "", _PAIR["code"])
               and now < _PAIR["expires"])
@@ -166,13 +178,14 @@ def redeem_pair_code(code: str) -> bool:
             _PAIR["expires"] = 0.0
             _PAIR_FAIL["count"] = 0
             _PAIR_FAIL["until"] = 0.0
-            return True
+            return True, 0
         if code:                    # a real attempt, not a stray request
             _PAIR_FAIL["count"] += 1
             if _PAIR_FAIL["count"] >= 5:
                 wait = min(300.0, 10.0 * (2 ** (_PAIR_FAIL["count"] - 5)))
                 _PAIR_FAIL["until"] = now + wait
-        return False
+                return False, int(wait)
+        return False, 0
 
 LAST_SEEN = time.time()
 _OPEN_STREAMS = 0
@@ -670,7 +683,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if PANEL_TOKEN and secrets.compare_digest(value, PANEL_TOKEN):
             return True
-        return redeem_pair_code(value)
+        ok, _ = redeem_pair_code(value)
+        return ok
 
     def _login_page(self, error: str = "") -> None:
         token_path = html.escape(os.path.join(DATA_DIR, ".access-token"))
@@ -909,8 +923,12 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
         if path == "/api/pair/redeem":
             body = self._read_json()
             code = str(body.get("code") or "").strip()
-            if redeem_pair_code(code):
+            ok, wait = redeem_pair_code(code)
+            if ok:
                 self._json({"token": PANEL_TOKEN})
+            elif wait:
+                self._json({"error": "too many attempts — try again in %d seconds" % wait,
+                            "retry_after": wait}, 429)
             else:
                 self._json({"error": "invalid or expired code"}, 401)
             return

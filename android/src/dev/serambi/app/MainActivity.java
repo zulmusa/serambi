@@ -138,9 +138,8 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         hint = new TextView(this);
-        hint.setText("Enter the address shown on the Mac, plus the pairing code\n"
-                + "from  serambi --pair .  Both fields together — the code is\n"
-                + "asked for only once.");
+        hint.setText("Type the address and the pairing code shown by serambi --pair\n"
+                + "on the Mac. Both fields together — the code is asked for once.");
         hint.setTextColor(MUTED);
         hint.setTextSize(14);
         hint.setGravity(Gravity.CENTER);
@@ -151,7 +150,10 @@ public class MainActivity extends Activity {
         box.addView(hint, hp);
 
         field = new EditText(this);
-        field.setHint("192.168.0.175:8791");
+        // A shape, not an address. This once carried the author's LAN IP, which
+        // leaked a private address into a public APK and read to users as a
+        // pre-filled default that then failed to connect.
+        field.setHint("your-mac.tailnet-name.ts.net");
         field.setTextColor(FG);
         field.setHintTextColor(MUTED);
         field.setTextSize(16);
@@ -262,8 +264,8 @@ public class MainActivity extends Activity {
                 try {
                     java.net.HttpURLConnection c = (java.net.HttpURLConnection)
                             new java.net.URL(base + "api/health").openConnection();
-                    c.setConnectTimeout(4000);
-                    c.setReadTimeout(4000);
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
                     up = c.getResponseCode() == 200;
                 } catch (Exception e) {
                     up = false;
@@ -275,8 +277,13 @@ public class MainActivity extends Activity {
                         if (reachable) {
                             actuallyLoad(base);
                         } else {
-                            showSetup("Can't reach the server.\n\n"
-                                    + "Open Serambi on the Mac, then tap Retry.");
+                            // Naming the address it tried turns a dead end into a
+                            // diagnosis: the wrong host and the wrong network look
+                            // identical otherwise.
+                            String host = base.replace("http://", "").replace("https://", "");
+                            showSetup("Can't reach " + host + "\n\n"
+                                    + "The Mac must be awake. Check the address "
+                                    + "matches what serambi --pair printed.");
                         }
                     }
                 });
