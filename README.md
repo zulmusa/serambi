@@ -251,9 +251,16 @@ cd native
 ```
 
 On first launch it opens the panel; if the panel is not running it starts it.
-The address is not baked in — **Serambi ▸ Set Server Address… (⌘,)** to point it
-at a loopback port or at a tailnet name for a panel elsewhere. It is stored in
-your preferences, so the next launch remembers.
+Nothing about the machine is compiled in.
+
+**Serambi ▸ Settings… (⌘,)** holds the server address, a checkbox for starting the
+panel automatically, and a **Test** button that checks the address before you
+save. The address can be a loopback port for a panel on this Mac, or a tailnet
+name for one elsewhere.
+
+**Serambi ▸ About Serambi** carries the version, the MIT licence, the copyright
+and the Hermes attribution — the terms this is built on, where a user will
+actually look for them.
 
 Two details worth knowing:
 

@@ -4,17 +4,25 @@
 // address bar. If the panel is not running it starts it, so double-clicking the
 // icon is always enough.
 //
-// The address is not baked in. It comes from (in order) the "Set Server
-// Address…" menu item, the SERAMBI_URL environment variable, or loopback on the
-// default port — so the same build works for a local panel or one reached over
-// a tailnet.
+// Nothing about the machine is compiled in: the panel address and whether to
+// start a local panel live in preferences, reached from Settings (⌘,). About
+// carries the licence and the attribution required by the MIT terms this is
+// built on.
 import Cocoa
 import WebKit
 
 private let kDefaultBase = "http://127.0.0.1:8791"
+private let kRepoURL = "https://github.com/zulmusa/serambi"
+private let kCopyright = "Copyright © 2026 zul.musa"
+
+private enum Pref {
+    static let baseURL = "SerambiBaseURL"
+    static let autoStart = "SerambiAutoStart"
+    static let launcher = "SerambiLauncher"
+}
 
 private func configuredBase() -> String {
-    if let s = UserDefaults.standard.string(forKey: "SerambiBaseURL"),
+    if let s = UserDefaults.standard.string(forKey: Pref.baseURL),
        !s.trimmingCharacters(in: .whitespaces).isEmpty {
         return s.hasSuffix("/") ? String(s.dropLast()) : s
     }
@@ -24,12 +32,18 @@ private func configuredBase() -> String {
     return kDefaultBase
 }
 
+private func autoStartEnabled() -> Bool {
+    let d = UserDefaults.standard
+    if d.object(forKey: Pref.autoStart) == nil { return true }
+    return d.bool(forKey: Pref.autoStart)
+}
+
 /// Where the panel's launcher lives, if this is a local install. Remote setups
 /// have no launcher here and do not need one.
 private func findLauncher() -> String? {
     let fm = FileManager.default
     var candidates: [String] = []
-    if let s = UserDefaults.standard.string(forKey: "SerambiLauncher") { candidates.append(s) }
+    if let s = UserDefaults.standard.string(forKey: Pref.launcher) { candidates.append(s) }
     if let e = ProcessInfo.processInfo.environment["SERAMBI_LAUNCHER"] { candidates.append(e) }
     if let h = ProcessInfo.processInfo.environment["SERAMBI_HOME"] {
         candidates.append(h + "/bin/serambi")
@@ -39,10 +53,174 @@ private func findLauncher() -> String? {
     return candidates.first { fm.isExecutableFile(atPath: $0) }
 }
 
+private var appVersion: String {
+    let d = Bundle.main.infoDictionary
+    let v = d?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    let b = d?["CFBundleVersion"] as? String ?? "1"
+    return "\(v) (\(b))"
+}
+
+// MARK: - Settings window
+
+final class SettingsController: NSObject {
+    var window: NSWindow!
+    var onSave: (() -> Void)?
+    private var urlField: NSTextField!
+    private var autoStartBox: NSButton!
+    private var statusLabel: NSTextField!
+
+    override init() {
+        super.init()
+        build()
+    }
+
+    private func build() {
+        let w: CGFloat = 470, h: CGFloat = 300
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+            styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        window.title = "Serambi Settings"
+        window.isReleasedWhenClosed = false
+        guard let content = window.contentView else { return }
+
+        func caption(_ text: String, _ y: CGFloat) {
+            let t = NSTextField(labelWithString: text)
+            t.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+            t.textColor = NSColor.secondaryLabelColor
+            t.frame = NSRect(x: 24, y: y, width: w - 48, height: 18)
+            content.addSubview(t)
+        }
+
+        caption("SERVER ADDRESS", h - 46)
+
+        urlField = NSTextField(frame: NSRect(x: 24, y: h - 80, width: w - 48, height: 26))
+        urlField.placeholderString = kDefaultBase
+        urlField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        urlField.autoresizingMask = [.width]
+        content.addSubview(urlField)
+
+        let hint = NSTextField(labelWithString:
+            "A loopback address for a panel on this Mac, or a tailnet name for one\n"
+            + "elsewhere — for example http://your-machine.your-tailnet.ts.net")
+        hint.font = NSFont.systemFont(ofSize: 11)
+        hint.textColor = NSColor.tertiaryLabelColor
+        hint.frame = NSRect(x: 24, y: h - 126, width: w - 48, height: 32)
+        content.addSubview(hint)
+
+        autoStartBox = NSButton(checkboxWithTitle:
+            "Start the panel automatically when it is not running",
+            target: nil, action: nil)
+        autoStartBox.frame = NSRect(x: 24, y: h - 162, width: w - 48, height: 20)
+        content.addSubview(autoStartBox)
+
+        statusLabel = NSTextField(labelWithString: "")
+        statusLabel.font = NSFont.systemFont(ofSize: 11)
+        statusLabel.textColor = NSColor.secondaryLabelColor
+        statusLabel.frame = NSRect(x: 24, y: h - 196, width: w - 48, height: 18)
+        content.addSubview(statusLabel)
+
+        func button(_ title: String, _ x: CGFloat, _ width: CGFloat,
+                    _ action: Selector) -> NSButton {
+            let b = NSButton(title: title, target: self, action: action)
+            b.bezelStyle = .rounded
+            b.frame = NSRect(x: x, y: 18, width: width, height: 30)
+            return b
+        }
+        content.addSubview(button("Reset", 24, 84, #selector(resetToDefault)))
+        content.addSubview(button("Test", 116, 74, #selector(testConnection)))
+
+        let save = button("Save", w - 24 - 96, 96, #selector(save))
+        save.keyEquivalent = "\r"
+        content.addSubview(save)
+
+        let cancel = button("Cancel", w - 24 - 96 - 8 - 96, 96, #selector(cancel))
+        cancel.keyEquivalent = "\u{1b}"
+        content.addSubview(cancel)
+    }
+
+    func show() {
+        urlField.stringValue = configuredBase()
+        autoStartBox.state = autoStartEnabled() ? .on : .off
+        statusLabel.stringValue = "Changes take effect after Save."
+        statusLabel.textColor = NSColor.secondaryLabelColor
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func normalised() -> String {
+        var v = urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if v.isEmpty { return "" }
+        let low = v.lowercased()
+        if !low.hasPrefix("http://") && !low.hasPrefix("https://") { v = "http://" + v }
+        while v.hasSuffix("/") { v.removeLast() }
+        return v
+    }
+
+    @objc private func resetToDefault() {
+        urlField.stringValue = kDefaultBase
+        statusLabel.stringValue = "Default restored — Save to apply."
+        statusLabel.textColor = NSColor.secondaryLabelColor
+    }
+
+    @objc private func testConnection() {
+        let v = normalised()
+        guard let url = URL(string: v), url.host != nil else {
+            statusLabel.stringValue = "That is not a valid address."
+            statusLabel.textColor = .systemRed
+            return
+        }
+        statusLabel.stringValue = "Checking \(v)…"
+        statusLabel.textColor = NSColor.secondaryLabelColor
+        var req = URLRequest(url: url.appendingPathComponent("api/health"))
+        req.timeoutInterval = 4
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                    self.statusLabel.stringValue = "Panel reached — that address works."
+                    self.statusLabel.textColor = .systemGreen
+                } else {
+                    let why = err?.localizedDescription ?? "no answer"
+                    self.statusLabel.stringValue = "No panel there (\(why))."
+                    self.statusLabel.textColor = .systemRed
+                }
+            }
+        }.resume()
+    }
+
+    @objc private func save() {
+        let v = normalised()
+        if !v.isEmpty, URL(string: v)?.host == nil {
+            statusLabel.stringValue = "That is not a valid address."
+            statusLabel.textColor = .systemRed
+            return
+        }
+        let d = UserDefaults.standard
+        if v.isEmpty || v == kDefaultBase {
+            d.removeObject(forKey: Pref.baseURL)   // the default is the default
+        } else {
+            d.set(v, forKey: Pref.baseURL)
+        }
+        d.set(autoStartBox.state == .on, forKey: Pref.autoStart)
+        window.close()
+        onSave?()
+    }
+
+    @objc private func cancel() {
+        window.close()
+    }
+}
+
+// MARK: - App
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var status: NSTextField!
+    private var settings: SettingsController?
 
     private var base: String { configuredBase() }
     private var home: String { base + "/" }
@@ -93,6 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSApp.activate(ignoringOtherApps: true)
 
         bootstrap()
+
+        // Debug hooks: useful for screenshots and for checking these panels on a
+        // new macOS without clicking through the menu.
+        let env = ProcessInfo.processInfo.environment
+        if env["SERAMBI_OPEN_SETTINGS"] == "1" { openSettings() }
+        if env["SERAMBI_OPEN_ABOUT"] == "1" { showAbout() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -106,11 +290,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private func bootstrap() {
         status.isHidden = false
         status.stringValue = "Connecting to \(base)…"
+        let loopback = isLoopback
+        let mayStart = autoStartEnabled() && loopback
         DispatchQueue.global(qos: .userInitiated).async {
             var up = Self.probe(self.health)
             // Only ever start a server for a loopback address: a remote panel is
             // somebody else's process.
-            if !up, self.isLoopback, let launcher = findLauncher() {
+            if !up, mayStart, let launcher = findLauncher() {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/bin/bash")
                 p.arguments = [launcher]
@@ -119,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 try? p.run()
                 p.waitUntilExit()
                 up = Self.waitUp(self.health, seconds: 40)
-            } else if !up, !self.isLoopback {
+            } else if !up, !loopback {
                 // Remote: give a slow network a moment before declaring failure.
                 up = Self.waitUp(self.health, seconds: 10)
             }
@@ -129,10 +315,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 } else {
                     self.status.isHidden = false
                     self.status.maximumNumberOfLines = 4
-                    self.status.stringValue = "Could not reach \(self.base).\n"
-                        + (self.isLoopback
+                    self.status.stringValue = "Could not reach \(self.base)\n"
+                        + (loopback
                            ? "Is the panel installed? Run: serambi --doctor"
-                           : "Check the address in Serambi ▸ Set Server Address…")
+                           : "Check the address in Serambi ▸ Settings… (⌘,)")
                 }
             }
         }
@@ -172,31 +358,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if let u = URL(string: home) { NSWorkspace.shared.open(u) }
     }
 
-    @objc func setServerAddress() {
-        let alert = NSAlert()
-        alert.messageText = "Server address"
-        alert.informativeText = "The panel to open. Use a loopback address for a panel "
-            + "on this Mac, or a tailnet name to reach one elsewhere.\n\n"
-            + "Local:  http://127.0.0.1:8791\nTailnet:  http://your-machine.your-tailnet.ts.net"
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+    @objc func openSettings() {
+        if settings == nil {
+            let s = SettingsController()
+            s.onSave = { [weak self] in self?.bootstrap() }
+            settings = s
+        }
+        settings?.show()
+    }
 
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
-        field.stringValue = configuredBase()
-        field.placeholderString = kDefaultBase
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
+    @objc func openRepo() {
+        if let u = URL(string: kRepoURL) { NSWorkspace.shared.open(u) }
+    }
+
+    // MARK: about
+    @objc func showAbout() {
+        let body: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        let credits = NSMutableAttributedString(
+            string: "A sidecar web panel for Hermes Agent.\n"
+                  + "Use your agent from a tablet or any browser, on your own network.\n\n",
+            attributes: body)
+
+        func line(_ text: String, link: String? = nil) {
+            var attrs = body
+            if let link = link, let url = URL(string: link) {
+                attrs[.link] = url
+                attrs[.foregroundColor] = NSColor.linkColor
+            }
+            credits.append(NSAttributedString(string: text + "\n", attributes: attrs))
+        }
+
+        credits.append(NSAttributedString(
+            string: kCopyright + "\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 11),
+                         .foregroundColor: NSColor.labelColor]))
+        line("github.com/zulmusa/serambi", link: kRepoURL)
+        line("Not affiliated with Nous Research.")
+        line("Hermes Agent is MIT © 2025 Nous Research.")
 
         NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
-            let v = field.stringValue.trimmingCharacters(in: .whitespaces)
-            if v.isEmpty {
-                UserDefaults.standard.removeObject(forKey: "SerambiBaseURL")
-            } else {
-                UserDefaults.standard.set(v, forKey: "SerambiBaseURL")
-            }
-            bootstrap()
-        }
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Serambi",
+            .applicationVersion: appVersion,
+            .version: "",
+            .credits: credits,
+        ])
     }
 
     // MARK: web view
@@ -244,10 +453,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Serambi",
-                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-                        keyEquivalent: "")
-        appMenu.addItem(withTitle: "Set Server Address…",
-                        action: #selector(setServerAddress), keyEquivalent: ",")
+                        action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…",
+                        action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Serambi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
@@ -285,6 +494,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         winMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         winItem.submenu = winMenu
         NSApp.windowsMenu = winMenu
+
+        // Help menu
+        let helpItem = NSMenuItem()
+        main.addItem(helpItem)
+        let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(withTitle: "Serambi on GitHub", action: #selector(openRepo), keyEquivalent: "")
+        helpItem.submenu = helpMenu
+        NSApp.helpMenu = helpMenu
 
         NSApp.mainMenu = main
     }
