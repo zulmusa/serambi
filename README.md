@@ -1,8 +1,51 @@
 # Serambi
 
-A self-hosted chat panel for [Hermes Agent](https://github.com/NousResearch/hermes-agent) — reply to any message, watch a turn stream live, answer approval prompts, and reach it from a tablet anywhere over a private Tailscale network.
+**A sidecar you put next to [Hermes Agent](https://github.com/NousResearch/hermes-agent) so you can use it from your tablet — or any browser — without a cloud in the middle.**
 
-Not a chatbot. A window onto an agent that is already running on your machine.
+Hermes runs on your computer and does the work. Serambi is the pane of glass:
+reply to a specific message, watch a turn stream live, answer the approval card
+that gates a shell command, all from the sofa. It talks to your agent over your
+own private network, so nothing is published to the internet.
+
+```bash
+git clone https://github.com/zulmusa/serambi && cd serambi
+./scripts/install.sh          # finds Hermes, writes config, starts the panel
+./bin/serambi --lan --pair    # prints an address and a one-time code
+```
+
+Then install the Android shell on the tablet (or just open the address in a
+browser), type the code once, and it opens straight into your agent from then on.
+
+### What it is
+
+- a **sidecar**, not an agent — Hermes does the thinking, Serambi shows it
+- **tablet-first**: a 45 KB Android app with its own icon, built without Gradle
+- **self-hosted by default**: loopback until you say otherwise, one shared token,
+  and remote access over a private tailnet rather than an open port
+- **honest about state**: it reads Hermes' own `state.db`, so you see the same
+  sessions the desktop shows, including ones started elsewhere
+
+### What it is not
+
+- not a chatbot, and not a model — you need Hermes Agent installed and working
+- not a hosted service; there is no server of mine in the path, ever
+- not multi-user: one operator, one machine, one token. Treat the URL as a credential
+- not cross-platform yet: launch agents, `lsof` and the desktop app are macOS
+
+### Who it is for
+
+Anyone already running Hermes Agent who wants it out of the terminal and off the
+desk — on a tablet beside the bed, a phone in the kitchen, a laptop on the road.
+
+---
+
+## Keywords
+
+So the right people can find it — Hermes Agent sidecar, web UI for a local LLM
+agent, tablet client for an AI agent, self-hosted agent chat panel, AI agent
+remote access without a cloud, Tailscale-served web app, Hermes gateway client,
+Android WebView agent client, local-first LLM interface, approval-gated shell
+access UI.
 
 ---
 
@@ -165,6 +208,38 @@ docs/                   remote access, architecture
 
 ---
 
-## Licence
+## Support this
 
-MIT. Built on Hermes Agent, which is MIT (© Nous Research).
+Serambi is free, MIT, and has no business model. If it saved you from squinting
+at a terminal, you're welcome to buy me a coffee — entirely optional, and nothing
+in the tool is gated behind it.
+
+- **Star the repo** — that's how the next person searching for this finds it
+- **Report a bug or a rough edge** — an issue with the version and the exact
+  command is worth more than a donation
+- **Donations** are welcome too. The link isn't live yet; ask in an issue and it
+  will be. Nothing here is ever gated behind it.
+
+## Contributing
+
+Issues and pull requests are welcome. Before you commit, run:
+
+```bash
+python3 scripts/privacy_check.py     # no paths, names, keys or tokens
+./scripts/smoke-test.sh              # serving + auth gate
+```
+
+The privacy gate runs automatically on commit once `scripts/install.sh` has
+pointed `core.hooksPath` at `.githooks`. See `docs/publishing.md` for why it is
+strict: this repo is a tool, and it must never carry the identity of the machine
+that built it.
+
+## Licence and copyright
+
+MIT — see [LICENSE](LICENSE).
+
+Copyright © 2026 **zul.musa** <zulmusa@users.noreply.github.com>.
+
+Serambi is an independent sidecar, not affiliated with or endorsed by Nous
+Research. It depends on **Hermes Agent**, MIT, Copyright © 2025 Nous Research,
+which is a separate download and is not bundled here.
