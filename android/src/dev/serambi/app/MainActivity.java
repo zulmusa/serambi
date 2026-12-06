@@ -30,6 +30,8 @@ import android.widget.TextView;
  */
 public class MainActivity extends Activity {
 
+    // Legacy name on purpose: changing it orphans the token already stored on
+    // every paired tablet, which means everyone re-pairs to gain nothing.
     private static final String PREFS = "awang";
     private static final String KEY_URL = "url";
     private static final String KEY_TOKEN = "token";

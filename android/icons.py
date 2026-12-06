@@ -1,4 +1,4 @@
-"""Generate launcher icons for the Awang Android shell from the panel icon."""
+"""Generate launcher icons for the Serambi Android shell from the panel icon."""
 import os
 from PIL import Image
 

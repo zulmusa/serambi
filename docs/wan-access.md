@@ -86,7 +86,7 @@ from inside the gateway):
 - `com.serambi.tailscaled.plist` — the same `tailscaled` arguments, `RunAtLoad`
   + `KeepAlive`. The serve config lives in the state dir, so the published name
   returns with the daemon.
-- `com.serambi.awangchat.plist` — the **panel**, and this is where a working
+- `com.serambi.panel.plist` — the **panel**, and this is where a working
   setup quietly dies on reboot. It must run `server_gw.py` on the Hermes venv
   python with `CHAT_UI_HOST=0.0.0.0` and **`SERAMBI_IDLE_EXIT_S=0`**. A leftover
   plist pointing at the retired `server.py` starts nothing useful, and an idle

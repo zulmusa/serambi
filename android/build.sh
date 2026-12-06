@@ -66,6 +66,8 @@ TARGET_SDK=34
 DATA="${SERAMBI_HOME:-$HOME/.serambi}"
 KS="${SERAMBI_KS:-$DATA/android.keystore}"
 PASSFILE="$DATA/android.keystore.pass"
+# Keep this alias: it is baked into the existing signing key. Changing it
+# produces a different certificate and breaks updates for installed copies.
 ALIAS="awangchat"
 NAME="Serambi"
 
