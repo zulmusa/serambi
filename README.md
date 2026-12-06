@@ -1,11 +1,16 @@
 # Serambi
 
-**A sidecar you put next to [Hermes Agent](https://github.com/NousResearch/hermes-agent) so you can use it from your tablet — or any browser — without a cloud in the middle.**
+**A sidecar you put next to [Hermes Agent](https://github.com/NousResearch/hermes-agent) so you can use it from your tablet — or any browser — on your own network.**
 
 Hermes runs on your computer and does the work. Serambi is the pane of glass:
 reply to a specific message, watch a turn stream live, answer the approval card
-that gates a shell command, all from the sofa. It talks to your agent over your
-own private network, so nothing is published to the internet.
+that gates a shell command, all from the sofa.
+
+Nothing is published to the open internet. By default it listens on loopback
+only. For a tablet elsewhere you can either stay on your LAN, or join both
+devices to a private Tailscale mesh — which is a third party in the *path*, even
+though it cannot read the traffic. That distinction is explained properly in
+[Remote access: what the tunnel sees](#remote-access-what-the-tunnel-sees).
 
 ```bash
 git clone https://github.com/zulmusa/serambi && cd serambi
@@ -36,6 +41,62 @@ browser), type the code once, and it opens straight into your agent from then on
 
 Anyone already running Hermes Agent who wants it out of the terminal and off the
 desk — on a tablet beside the bed, a phone in the kitchen, a laptop on the road.
+
+---
+
+## Remote access: what the tunnel sees
+
+Optional, and worth understanding before you turn it on. Serambi works entirely
+on your LAN without it; the tunnel only exists to reach the panel from another
+network.
+
+When you run Tailscale, your traffic is protected by WireGuard, and the private
+keys never leave your devices. That is a real guarantee, and it is also not the
+whole picture.
+
+| | |
+| --- | --- |
+| **Tailscale can see** | which devices are in your tailnet, their names, public keys and IPs; when each one connects; how many bytes move between them; the access rules you set |
+| **Tailscale cannot see** | the contents of any packet — prompts, replies, files, your token |
+| **When it is in the path** | always for coordination (login, key exchange, NAT discovery); for data only when a direct peer-to-peer path fails and traffic is relayed through a DERP server |
+| **When it is not** | once a direct connection is established, packets go device-to-device |
+| **What it could try** | insert a node into your tailnet — which is exactly what [Tailnet Lock](https://tailscale.com/kb/1230/tailnet-lock) exists to stop |
+
+So: **Tailscale sees metadata, not content.** If metadata about which of your
+devices talk to each other is unacceptable, don't use it — options below.
+
+### Enable these if you do
+
+- **2FA on the identity you signed in with** (Google, GitHub, Microsoft…). That
+  account *is* your tailnet; the panel's token is the second lock, not the first.
+- **Tailnet Lock** — new nodes must be signed by a node you already trust, so a
+  compromised control plane cannot silently add one.
+- **Device approval** in the admin console, and keep the tailnet to devices you
+  physically control.
+- **Keep the token secret.** One shared token, no per-user accounts, no second
+  factor, no rate limiting on the panel itself.
+
+### The risk that actually matters
+
+The panel can submit prompts and answer the approval card that gates shell
+commands. Anyone who reaches it can therefore run code on the machine that runs
+your agent. That is the point of the tool and the reason to be careful:
+
+- don't add devices to the tailnet you wouldn't hand a terminal
+- a leaked token means re-pairing everything: delete `.access-token`, restart
+- if the machine is compromised, the panel is not your containment boundary —
+  it is a door into it
+
+### If you would rather trust nobody
+
+| Approach | Third party | Notes |
+| --- | --- | --- |
+| LAN only (`serambi --local`, or `--lan` on the same Wi-Fi) | none | default; no tunnel at all |
+| SSH port-forward | none | `ssh -L 8791:127.0.0.1:8791 yourhost`, then open `http://127.0.0.1:8791` |
+| Self-hosted WireGuard | none | you run the endpoint; more setup than Tailscale |
+| [Headscale](https://github.com/juanfont/headscale) | yourself | open-source control plane; the mesh becomes yours to operate |
+
+More setup detail and the traps: [docs/wan-access.md](docs/wan-access.md).
 
 ---
 
