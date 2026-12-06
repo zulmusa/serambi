@@ -64,6 +64,27 @@ local_ip() {
     || hostname -I 2>/dev/null | awk '{print $1}'
 }
 
+# The LAN address is wherever you are right now, and it can be a VPN address no
+# phone can reach. The tunnel's own name works from any network, so prefer it.
+tailnet_name() {
+  local ts=""
+  if [ -n "${SERAMBI_TS_BIN:-}" ] && [ -x "${SERAMBI_TS_BIN}" ]; then
+    ts="$SERAMBI_TS_BIN"
+  elif command -v tailscale >/dev/null 2>&1; then
+    ts=$(command -v tailscale)
+  elif [ -x /opt/homebrew/opt/tailscale/bin/tailscale ]; then
+    ts=/opt/homebrew/opt/tailscale/bin/tailscale
+  else
+    return 1
+  fi
+  local sock=""
+  [ -n "${SERAMBI_TS_SOCK:-}" ] && sock="--socket=${SERAMBI_TS_SOCK}"
+  "$ts" $sock status --json 2>/dev/null \
+    | /usr/bin/python3 -c 'import json,sys
+d=json.load(sys.stdin); n=(d.get("Self") or {}).get("DNSName","").rstrip(".")
+print(n) if n and d.get("BackendState")=="Running" else sys.exit(1)' 2>/dev/null
+}
+
 # ---------------------------------------------------------------- server ops
 alive()      { curl -s --max-time 1 -o /dev/null "$LOCAL_URL""api/health" 2>/dev/null; }
 bound_all()  { lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN 2>/dev/null | grep -q "[*]:$SERAMBI_PORT"; }
@@ -169,10 +190,17 @@ if [ "$PAIR" = "1" ]; then
   CODE=$(curl -s -X POST "$LOCAL_URL""api/pair" \
     | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin).get('code') or '')" 2>/dev/null)
   IP=$(local_ip)
+  TSNAME=$(tailnet_name 2>/dev/null || true)
   say ""
   if [ -n "${CODE:-}" ]; then
     say "Pairing code:  $CODE     (single use, expires in 15 minutes)"
-    say "On the tablet: http://${IP:-<this-mac>}:$SERAMBI_PORT/"
+    if [ -n "${TSNAME:-}" ]; then
+      say "On the tablet: http://$TSNAME/"
+      say "               (tailnet address — works from any network)"
+      [ -n "${IP:-}" ] && say "  or on this Wi-Fi: http://$IP:$SERAMBI_PORT/"
+    else
+      say "On the tablet: http://${IP:-<this-mac>}:$SERAMBI_PORT/"
+    fi
     say "               type the code on the lock screen"
   else
     say "Could not mint a pairing code."
@@ -183,7 +211,9 @@ fi
 
 if [ "$MODE" = "lan" ]; then
   IP=$(local_ip)
+  TSNAME=$(tailnet_name 2>/dev/null || true)
   say ""
+  [ -n "${TSNAME:-}" ] && say "Reachable over the tailnet: http://$TSNAME/"
   say "Reachable on this network: http://${IP:-<this-mac>}:$SERAMBI_PORT/"
   say "Pair a device with:        serambi --pair"
   say ""
