@@ -132,8 +132,13 @@ find it, it tells you exactly what to pass instead of failing obscurely.
 
 ## Install
 
+**There is nothing to download for the panel itself.** The web UI is
+`app_gw.html` and the server is `server_gw.py`, both in this repository — clone
+and run. The Releases page carries only the Android shell, because that is the
+one piece that has to be compiled.
+
 ```bash
-git clone <your-fork-url> serambi
+git clone https://github.com/zulmusa/serambi.git
 cd serambi
 ./scripts/install.sh
 ```
@@ -142,9 +147,9 @@ It finds Hermes, asks for a port and a data directory, writes `config.env`,
 renders the launch agents, and loads them. Then:
 
 ```bash
-./bin/serambi            # open the panel
+./bin/serambi             # open the panel
 ./bin/serambi --doctor    # re-check every prerequisite
-./scripts/smoke-test.sh      # verify serving + the auth gate
+./scripts/smoke-test.sh   # verify serving + the auth gate
 ```
 
 Add it to your PATH if you want to run `serambi` from anywhere:
