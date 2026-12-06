@@ -157,6 +157,13 @@ render() { # render <template> <destination> [extra sed args...]
 render "$SELF/templates/panel.plist.tmpl" "$LA/$PREFIX.panel.plist"
 say "  ✓ $PREFIX.panel.plist"
 
+# Without this the Mac idles off the network and the panel becomes unreachable
+# from every other device, which is the one thing a sidecar must never do.
+if [ "${SERAMBI_KEEP_AWAKE:-1}" = "1" ]; then
+  render "$SELF/templates/awake.plist.tmpl" "$LA/$PREFIX.awake.plist"
+  say "  ✓ $PREFIX.awake.plist (keeps the Mac awake so the panel stays reachable)"
+fi
+
 TS_BIN=$(command -v tailscaled 2>/dev/null || true)
 TSCLI=$(command -v tailscale 2>/dev/null || true)
 [ -z "$TS_BIN" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscaled ] && \

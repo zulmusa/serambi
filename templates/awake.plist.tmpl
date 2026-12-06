@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>__LABEL__.awake</string>
+	<!-- A panel that sleeps is a panel that is unreachable. macOS idle sleep is
+	     counted in single-digit minutes, and a sleeping Mac drops off the
+	     tailnet, so hold it awake for as long as the panel is installed.
+	     Disable with SERAMBI_KEEP_AWAKE=0 ./scripts/install.sh -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-dimsu</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+</dict>
+</plist>

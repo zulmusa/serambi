@@ -10,7 +10,7 @@ LA="$HOME/Library/LaunchAgents"
 PURGE=0
 for a in "$@"; do case "$a" in --purge) PURGE=1 ;; esac; done
 
-for f in "$LA"/*.panel.plist "$LA"/*.tunnel.plist "$LA"/*.health.plist; do
+for f in "$LA"/*.panel.plist "$LA"/*.tunnel.plist "$LA"/*.health.plist "$LA"/*.awake.plist; do
   [ -f "$f" ] || continue
   case "$f" in
     *com.serambi*|*com.test.*|*awang*) launchctl unload "$f" 2>/dev/null || true
