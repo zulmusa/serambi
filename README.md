@@ -21,6 +21,23 @@ git clone https://github.com/zulmusa/serambi && cd serambi
 Then install the Android shell on the tablet (or just open the address in a
 browser), type the code once, and it opens straight into your agent from then on.
 
+## Download
+
+| For | Get | What it is |
+| --- | --- | --- |
+| **Android tablet or phone** | [Serambi-0.1.1-android.apk](https://github.com/zulmusa/serambi/releases/latest) | the full app — own icon, no browser chrome |
+| **Mac** | [Serambi-0.1.1-macOS.dmg](https://github.com/zulmusa/serambi/releases/latest) | a desktop app — Dock icon, own window, Settings |
+| **The panel itself** | *no download* | two files in this repo: clone it and run `./scripts/install.sh` |
+
+Both downloads are **clients**. They need a panel running on a machine you
+control, and that panel needs Hermes Agent. The Mac app needs one extra step on
+first launch ([why](https://github.com/zulmusa/serambi/releases/latest)).
+
+Building from source skips all of it: `./scripts/install.sh` for the panel,
+`cd native && ./build.sh` for the Mac app, `cd android && ./build.sh` for the APK.
+
+---
+
 ### What it is
 
 - a **sidecar**, not an agent — Hermes does the thinking, Serambi shows it
@@ -219,7 +236,9 @@ and some VPNs block the UDP that Tailscale prefers.
 ## Android app
 
 A 45 KB WebView shell, built with the SDK tools directly — no Gradle, no
-network.
+network. Download `Serambi-0.1.1-android.apk` from
+[Releases](https://github.com/zulmusa/serambi/releases/latest) if you just want
+the app.
 
 ```bash
 cd android
@@ -243,6 +262,14 @@ panel tells you when a new build is available.
 A real `.app` for the desk: own Dock icon, own window and menu bar, no browser
 chrome. 980 KB, built from `native/` with the Xcode command line tools — no
 Xcode project, no signing identity required.
+
+Download `Serambi-0.1.1-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
+and drag the app to Applications. It is ad-hoc signed rather than notarised, so
+macOS blocks the first launch — allow it once in **System Settings ▸ Privacy &
+Security ▸ Open Anyway**, or clear the flag with
+`xattr -d com.apple.quarantine /Applications/Serambi.app`.
+
+Or build it, which avoids Gatekeeper entirely:
 
 ```bash
 cd native
