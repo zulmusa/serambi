@@ -135,26 +135,68 @@ def set_panel_token() -> str:
 # Filled by set_panel_token(). Empty means "no network access is possible".
 PANEL_TOKEN = ""
 
-# Short-lived single-use code, so a tablet can pair without typing a 24-char
+# Short-lived single-use codes, so a tablet can pair without typing a 24-char
 # token. Minted on demand from the Mac (POST /api/pair, loopback only).
 PAIR_TTL = 900
-_PAIR = {"code": "", "expires": 0.0}
+# A list, not a single slot. With one slot, minting a code silently killed any
+# code already handed out, which looked to the person holding it like a wrong
+# code -- and it is the obvious behaviour once two devices pair in one sitting.
+_PAIR = {"codes": []}
 _PAIR_LOCK = threading.Lock()
 # A 6-digit code is 900k guesses wide and lives for 15 minutes: without a
 # lockout a client on the same network could exhaust it well inside the window.
 _PAIR_FAIL = {"count": 0, "until": 0.0}
+PAIR_MAX_LIVE = 8
+
+PAIR_FILE = os.path.join(DATA_DIR, "pair.json")
+
+
+def _prune(now: float) -> None:
+    _PAIR["codes"] = [c for c in _PAIR["codes"]
+                      if float(c.get("expires") or 0) > now]
+
+
+def _save_pair() -> None:
+    """Persist live codes: a restart must not void a code already handed out."""
+    try:
+        tmp = PAIR_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(_PAIR, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, PAIR_FILE)
+    except Exception:
+        pass
+
+
+def _load_pair() -> None:
+    try:
+        with open(PAIR_FILE) as fh:
+            d = json.load(fh)
+    except Exception:
+        return
+    if not isinstance(d, dict):
+        return
+    if isinstance(d.get("codes"), list):
+        _PAIR["codes"] = [c for c in d["codes"] if isinstance(c, dict)]
+    elif d.get("code"):                      # older single-slot file
+        _PAIR["codes"] = [{"code": str(d["code"]),
+                           "expires": float(d.get("expires") or 0)}]
+    _prune(time.time())
 
 
 def mint_pair_code() -> dict:
     code = str(secrets.randbelow(900000) + 100000)
     with _PAIR_LOCK:
-        _PAIR["code"] = code
-        _PAIR["expires"] = time.time() + PAIR_TTL
-        # Minting is a loopback-only privileged action, so a new code starts from
-        # a clean slate. Without this a lockout earned by earlier guesses follows
-        # the fresh code and makes it look dead on arrival.
+        now = time.time()
+        _prune(now)
+        _PAIR["codes"].append({"code": code, "expires": now + PAIR_TTL})
+        if len(_PAIR["codes"]) > PAIR_MAX_LIVE:
+            _PAIR["codes"] = _PAIR["codes"][-PAIR_MAX_LIVE:]
+        # Minting is loopback-only and privileged, so it clears a lockout: a fresh
+        # code must not inherit a ban earned by earlier guesses.
         _PAIR_FAIL["count"] = 0
         _PAIR_FAIL["until"] = 0.0
+        _save_pair()
     return {"code": code, "expires_in": PAIR_TTL}
 
 
@@ -170,14 +212,18 @@ def redeem_pair_code(code: str):
         now = time.time()
         if now < _PAIR_FAIL["until"]:
             return False, max(1, int(round(_PAIR_FAIL["until"] - now)))
-        ok = (bool(_PAIR["code"])
-              and secrets.compare_digest(code or "", _PAIR["code"])
-              and now < _PAIR["expires"])
-        if ok:                      # single use: a code cannot be replayed
-            _PAIR["code"] = ""
-            _PAIR["expires"] = 0.0
+        _prune(now)
+        hit = None
+        if code:
+            for c in _PAIR["codes"]:
+                if secrets.compare_digest(code, str(c.get("code") or "")):
+                    hit = c
+                    break
+        if hit is not None:         # single use: this code cannot be replayed
+            _PAIR["codes"].remove(hit)
             _PAIR_FAIL["count"] = 0
             _PAIR_FAIL["until"] = 0.0
+            _save_pair()
             return True, 0
         if code:                    # a real attempt, not a stray request
             _PAIR_FAIL["count"] += 1
@@ -186,6 +232,8 @@ def redeem_pair_code(code: str):
                 _PAIR_FAIL["until"] = now + wait
                 return False, int(wait)
         return False, 0
+
+_load_pair()
 
 LAST_SEEN = time.time()
 _OPEN_STREAMS = 0
@@ -923,7 +971,11 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
         if path == "/api/pair/redeem":
             body = self._read_json()
             code = str(body.get("code") or "").strip()
+            src = self.headers.get("X-Forwarded-For") or self.client_address[0]
+            shown = (code[:2] + "\u2026" + code[-1:]) if len(code) >= 3 else "(empty)"
             ok, wait = redeem_pair_code(code)
+            sys.stderr.write("[chat-ui-gw] pair try from %s code=%s -> %s\n"
+                             % (src, shown, "ok" if ok else ("locked %ds" % wait if wait else "bad")))
             if ok:
                 self._json({"token": PANEL_TOKEN})
             elif wait:
