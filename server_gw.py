@@ -24,6 +24,7 @@ import html
 import json
 import os
 import queue
+import re
 import secrets
 import sys
 import threading
@@ -696,7 +697,14 @@ class Handler(BaseHTTPRequestHandler):
         # this panel (tailscale serve :80, the raw-TCP forward, the LAN IP), and
         # without it a log line cannot say which one a device actually used.
         host = self.headers.get("Host") or "-"
-        sys.stderr.write(f"[chat-ui-gw] {ts} {client} host={host} " + (fmt % args) + "\n")
+        # NEVER write a credential to the log. The `?t=` grant and any password
+        # in a query string are the keys to this panel; this file is a plain
+        # text file that outlives the session, gets tailed, and may be copied
+        # into a report. Redact at the single point where the path is written.
+        line = (fmt % args)
+        line = re.sub(r"([?&]t=)[^&\s\"]+", r"\1<redacted>", line)
+        line = re.sub(r"([?&](?:password|token|code)=)[^&\s\"]+", r"\1<redacted>", line)
+        sys.stderr.write(f"[chat-ui-gw] {ts} {client} host={host} " + line + "\n")
 
     # -- plumbing
     def _json(self, obj, code=200):
