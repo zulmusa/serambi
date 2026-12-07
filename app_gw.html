@@ -40,7 +40,12 @@
   }
   .app{
     display:grid; grid-template-columns:288px 1fr;
-    grid-template-rows:100%; height:100dvh; min-height:0; overflow:hidden;
+    /* 100vh, never 100dvh. Some Android WebViews report support for dvh and
+       then resolve it to 0, which collapses this grid to zero height and paints
+       only the background — a delivered page that looks blank. vh is exact
+       enough: inside a WebView or an installed app there is no collapsing
+       address bar to account for. */
+    grid-template-rows:100%; height:100vh; min-height:0; overflow:hidden;
   }
   #navBtn{display:none; align-items:center; justify-content:center; margin-right:8px}
   .nav-scrim{position:fixed; inset:0; background:rgba(0,0,0,.35); opacity:0;
@@ -90,6 +95,31 @@
     transition:border-color .12s ease, color .12s ease;
   }
   .theme-toggle:hover{border-color:var(--accent); color:var(--accent)}
+  .settings-wrap{position:relative; flex:0 0 auto; margin-left:10px}
+  .settings-wrap .theme-toggle{margin-left:0}
+  .settings-menu{
+    position:absolute; top:38px; right:0; z-index:60; width:230px;
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    box-shadow:0 12px 32px rgba(0,0,0,.42); padding:10px;
+  }
+  .sm-head{
+    font-size:10px; letter-spacing:.09em; text-transform:uppercase;
+    color:var(--muted); padding:4px 6px 6px;
+  }
+  .sm-seg{display:flex; gap:6px; padding:0 4px 8px}
+  .sm-seg-btn{
+    flex:1 1 0; background:var(--raise); color:var(--text);
+    border:1px solid var(--border); border-radius:8px; padding:8px 0;
+    font-size:13px; cursor:pointer;
+  }
+  .sm-seg-btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .sm-row-btn{
+    display:block; width:100%; text-align:left; background:var(--raise);
+    color:var(--text); border:1px solid var(--border); border-radius:8px;
+    padding:10px 12px; font-size:13px; cursor:pointer;
+  }
+  .sm-row-btn:hover{border-color:var(--accent); color:var(--accent)}
+  .sm-note{font-size:11px; color:var(--muted); padding:6px 6px 0; line-height:1.45}
   #chatList{flex:1 1 auto; min-height:0; overflow-y:auto; padding:6px 8px}
   .sec-head{
     display:flex; align-items:center; justify-content:space-between;
@@ -124,6 +154,10 @@
     padding:0 18px; border-bottom:1px solid var(--border);
     background:color-mix(in srgb, var(--panel) 82%, transparent);
     backdrop-filter:saturate(180%) blur(12px);
+    /* backdrop-filter makes this a stacking context, so a child menu's z-index
+       cannot escape it. Without an explicit z-index here the menu painted under
+       .messages — visible, but behind every bubble. */
+    position:relative; z-index:20;
   }
   #chatTitle{font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   #status{margin-left:auto; font-size:11px; color:var(--muted); display:flex; gap:8px; align-items:center}
@@ -394,6 +428,20 @@
 </style>
 </head>
 <body>
+<script>
+// If anything throws before the app boots, SAY SO. A blank page with no
+// message is undiagnosable from a tablet: the user cannot tell a dead server,
+// a refused cookie and a CSS collapse apart.
+window.onerror = function (msg, src, line, col) {
+  try {
+    var b = document.createElement("div");
+    b.style.cssText = "position:fixed;inset:auto 0 0 0;z-index:9999;background:#7f1d1d;color:#fff;"
+      + "font:12px/1.4 -apple-system,system-ui;padding:10px 12px;white-space:pre-wrap";
+    b.textContent = "Serambi script error: " + msg + " (line " + line + ")";
+    (document.body || document.documentElement).appendChild(b);
+  } catch (e) { /* nothing left to report with */ }
+};
+</script>
 <div class="nav-scrim" id="navScrim"></div>
 <div class="app">
   <aside class="sidebar">
@@ -429,7 +477,19 @@
           <button id="findClose" title="Close (Esc)">×</button>
         </div>
       </div>
-      <button class="theme-toggle" id="themeToggle" title="Switch light / dark" aria-label="Toggle theme">☾</button>
+      <div class="settings-wrap">
+        <button class="theme-toggle" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+        <div class="settings-menu hidden" id="settingsMenu">
+          <div class="sm-head">Theme</div>
+          <div class="sm-seg">
+            <button class="sm-seg-btn" id="themeDarkOpt">Dark</button>
+            <button class="sm-seg-btn" id="themeLightOpt">Light</button>
+          </div>
+          <div class="sm-head">Connection</div>
+          <button class="sm-row-btn" id="changeAddress">Network address…</button>
+          <div class="sm-note" id="smNote"></div>
+        </div>
+      </div>
     </header>
     <div id="messages" class="messages"></div>
     <button id="newPill" class="hidden">New messages ↓</button>
@@ -468,7 +528,10 @@
     chatList: $("#chatList"), chatTitle: $("#chatTitle"), status: $("#status"),
     replyBar: $("#replyBar"), rbWho: $("#rbWho"), rbText: $("#rbText"), rbCancel: $("#rbCancel"),
     selPop: $("#selPop"), selReply: $("#selReply"), refresh: $("#refresh"),
-    themeBtn: $("#themeToggle"), conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
+    themeBtn: $("#settingsBtn"), settingsMenu: $("#settingsMenu"),
+    themeDarkOpt: $("#themeDarkOpt"), themeLightOpt: $("#themeLightOpt"),
+    changeAddress: $("#changeAddress"), smNote: $("#smNote"),
+    conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
     search: $("#search"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
@@ -1671,19 +1734,58 @@
 
   /* ---------- theme ---------- */
   const THEME_KEY = "serambi-theme";
+  // localStorage THROWS (SecurityError) in a WebView with site data blocked,
+  // in private mode, and on some older engines. It used to be called bare at
+  // top level, so that one throw killed the whole IIFE before boot() ever ran:
+  // the HTML arrived (200) and the page stayed blank with no error anywhere.
+  function lsGet(k) {
+    try { return localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function lsSet(k, v) {
+    try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ }
+  }
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
-    localStorage.setItem(THEME_KEY, t);
-    if (el.themeBtn) {
-      // The icon shows what you'll get, not what you're in.
-      el.themeBtn.textContent = t === "dark" ? "☀" : "☾";
-      el.themeBtn.title = t === "dark" ? "Switch to light mode" : "Switch to dark mode";
+    lsSet(THEME_KEY, t);
+    if (el.themeDarkOpt) el.themeDarkOpt.classList.toggle("on", t === "dark");
+    if (el.themeLightOpt) el.themeLightOpt.classList.toggle("on", t === "light");
+  }
+  applyTheme(lsGet(THEME_KEY)
+    || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  function setMenu(open) {
+    if (!el.settingsMenu) return;
+    el.settingsMenu.classList.toggle("hidden", !open);
+    if (open) {
+      // Only the shell can change the address; in a browser say so plainly
+      // instead of hiding the row and leaving the user looking for it.
+      const inApp = !!(window.SerambiNative && window.SerambiNative.openSetup);
+      if (el.smNote) {
+        el.smNote.textContent = inApp ? "" :
+          "Open Serambi from the app icon to change the address. In a browser, edit the URL.";
+      }
     }
   }
-  applyTheme(localStorage.getItem(THEME_KEY)
-    || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
-  el.themeBtn.addEventListener("click", () => {
-    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  if (el.themeBtn) el.themeBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setMenu(el.settingsMenu.classList.contains("hidden"));
+  });
+  document.addEventListener("click", (ev) => {
+    if (!el.settingsMenu || el.settingsMenu.classList.contains("hidden")) return;
+    if (!el.settingsMenu.contains(ev.target) && ev.target !== el.themeBtn) setMenu(false);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") setMenu(false);
+  });
+  if (el.themeDarkOpt) el.themeDarkOpt.addEventListener("click", () => applyTheme("dark"));
+  if (el.themeLightOpt) el.themeLightOpt.addEventListener("click", () => applyTheme("light"));
+  if (el.changeAddress) el.changeAddress.addEventListener("click", () => {
+    setMenu(false);
+    // The page cannot change its own origin; the shell owns the address. Ask it.
+    if (window.SerambiNative && window.SerambiNative.openSetup) {
+      window.SerambiNative.openSetup();
+    } else if (el.smNote) {
+      el.smNote.textContent = "Only the app can change the address; edit the URL in a browser.";
+    }
   });
 
   /* ---------- boot ---------- */

@@ -19,6 +19,7 @@ the submitted prompt.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import html
 import json
 import os
@@ -137,13 +138,24 @@ PANEL_TOKEN = ""
 
 # Short-lived single-use codes, so a tablet can pair without typing a 24-char
 # token. Minted on demand from the Mac (POST /api/pair, loopback only).
-PAIR_TTL = 900
+# 30 minutes, not 15: pairing on a second device is interrupt-driven (find the
+# tablet, wake it, type a URL, wait for a cold tailnet start), and a code that
+# expires mid-task reads as "wrong code" and sends the user round the loop
+# again. Override with SERAMBI_PAIR_TTL when the window needs to be shorter.
+def _pair_ttl() -> int:
+    try:
+        return max(60, int(os.environ.get("SERAMBI_PAIR_TTL", "1800")))
+    except ValueError:
+        return 1800
+
+
+PAIR_TTL = _pair_ttl()
 # A list, not a single slot. With one slot, minting a code silently killed any
 # code already handed out, which looked to the person holding it like a wrong
 # code -- and it is the obvious behaviour once two devices pair in one sitting.
 _PAIR = {"codes": []}
 _PAIR_LOCK = threading.Lock()
-# A 6-digit code is 900k guesses wide and lives for 15 minutes: without a
+# A 6-digit code is 900k guesses wide and lives for 30 minutes: without a
 # lockout a client on the same network could exhaust it well inside the window.
 _PAIR_FAIL = {"count": 0, "until": 0.0}
 PAIR_MAX_LIVE = 8
@@ -678,13 +690,26 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("[chat-ui-gw] " + (fmt % args) + "\n")
+        client = self.headers.get("X-Forwarded-For") or self.client_address[0]
+        ts = time.strftime("%H:%M:%S")
+        sys.stderr.write(f"[chat-ui-gw] {ts} {client} " + (fmt % args) + "\n")
 
     # -- plumbing
     def _json(self, obj, code=200):
         body = json.dumps(obj).encode()
+        # /api/open carries an entire session (hundreds of KB on a long chat).
+        # Over a reduced-MTU tailnet path an uncompressed body that size can
+        # stall mid-transfer and the client just sits there. Compress when the
+        # client says it can take it.
+        encoding = ""
+        if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            body = gzip.compress(body, 6)
+            encoding = "gzip"
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -706,9 +731,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Forwarded-For"):
             return False
         try:
-            return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                return False
         except Exception:
             return False
+        # `tailscale serve --tcp` forwards raw TCP, so the connection really does
+        # come from loopback and carries no X-Forwarded-For — but it keeps the
+        # client's Host header. A loopback connection naming a tailnet address is
+        # therefore a forwarded remote request and must face the token gate.
+        host = (self.headers.get("Host") or "").strip()
+        if host.startswith("["):
+            host = host[1:].split("]")[0]
+        else:
+            host = host.split(":")[0]
+        host = host.lower()
+        return host in ("", "127.0.0.1", "localhost", "::1")
 
     def _cookie_token(self) -> str:
         for part in (self.headers.get("Cookie") or "").split(";"):
@@ -820,23 +857,43 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             # A rejected code must SAY so: silently re-rendering the same page is
             # indistinguishable from the button doing nothing.
             self._login_page(
-                "That code was wrong, already used, or older than 15 minutes. "
+                "That code was wrong, already used, or older than 30 minutes. "
                 "Run <code>serambi --pair</code> on the Mac for a new one."
                 if tok else "")
             return
-        if path == "/":
+        if path == "/" or path == "/index.html":
             try:
                 with open(APP_PATH, "rb") as fh:
                     body = fh.read()
-            except Exception as exc:
+            except Exception as exc:                       # noqa: BLE001
                 self._json({"error": f"app_gw.html missing: {exc}"}, 500)
                 return
+            # The page is a large single body, and the script that boots the app
+            # is at its very end: if the transfer stalls, nothing runs and the
+            # tab sits on "loading" forever. Two things keep that from happening
+            # over a proxy (tailscale serve) on a reduced-MTU tailnet path:
+            #   1. gzip — 79 KB of markup is ~22 KB on the wire.
+            #   2. Connection: close — a keep-alive body this size can leave the
+            #      proxy waiting for more and the browser never sees the end.
+            enc_hdr = (self.headers.get("Accept-Encoding") or "").lower()
+            encoding = ""
+            if "gzip" in enc_hdr:
+                body = gzip.compress(body, 6)
+                encoding = "gzip"
+            sys.stderr.write(f"[chat-ui-gw] page send: {len(body)}B enc={encoding or 'none'} "
+                             f"ae={enc_hdr[:40]!r}\n")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
             return
         if path == "/Serambi.apk":
             # Default to the APK this checkout builds. SERAMBI_APK lets a release
@@ -1210,17 +1267,26 @@ def _announce_gateway() -> None:
 
 
 def local_ip() -> str:
-    """The address other devices on this LAN can reach."""
-    import socket
+    """The LAN address a phone on this Wi-Fi can reach.
 
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("1.1.1.1", 80))     # no packets are sent for a UDP connect
-        return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        s.close()
+    Not a UDP probe to 1.1.1.1: with Cloudflare WARP up that route leaves via
+    utun4 (172.16.0.2) and the panel advertises a VPN address no phone can
+    reach. Ask the wired/wireless interfaces directly and refuse VPN ranges.
+    """
+    import subprocess
+
+    for iface in ("en0", "en1", "en2", "en3"):
+        try:
+            out = subprocess.run(["ipconfig", "getifaddr", iface],
+                                 capture_output=True, text=True, timeout=2)
+        except Exception:                          # noqa: BLE001
+            continue
+        addr = (out.stdout or "").strip()
+        if addr and not addr.startswith(("172.16.", "172.17.", "172.18.",
+                                         "172.19.", "172.2", "172.30.",
+                                         "172.31.", "100.")):
+            return addr
+    return "127.0.0.1"
 
 
 def main() -> None:

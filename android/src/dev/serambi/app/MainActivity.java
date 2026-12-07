@@ -58,6 +58,11 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
 
         web = new WebView(this);
+        // The page's gear menu asks the shell to show the setup screen. A
+        // long-press shortcut used to do this, but it fired while selecting text
+        // to copy — an everyday action — and hijacked it with a full-screen
+        // setup page. Only the page's own control may open setup now.
+        web.addJavascriptInterface(new SetupBridge(), "SerambiNative");
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -208,9 +213,20 @@ public class MainActivity extends Activity {
         rp.gravity = Gravity.CENTER;
         box.addView(reset, rp);
         reset.setVisibility(View.GONE);
+        // Shown only when an address is already stored, where "change" means
+        // "clear this so I can type the other one".
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                field.setText("");
+                field.requestFocus();
+                hint.setText("Type the new address, then tap Retry.");
+            }
+        });
+        changeBtn = reset;
 
         TextView ver = new TextView(this);
-        ver.setText("v1.5");
+        ver.setText("v1.6");
         ver.setTextColor(MUTED);
         ver.setTextSize(11);
         ver.setGravity(Gravity.CENTER);
@@ -232,6 +248,26 @@ public class MainActivity extends Activity {
         return u;
     }
 
+    private Button changeBtn;
+
+    /**
+     * Exposed to the page as `window.SerambiNative`. Deliberately one method:
+     * a wider bridge on a WebView whose address the user can point anywhere is
+     * an attack surface, and the only thing the page legitimately needs is
+     * "show the setup screen".
+     */
+    private class SetupBridge {
+        @android.webkit.JavascriptInterface
+        public void openSetup() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    showSetup(null);
+                }
+            });
+        }
+    }
+
     private void showSetup(String message) {
         web.setVisibility(View.GONE);
         setup.setVisibility(View.VISIBLE);
@@ -243,6 +279,7 @@ public class MainActivity extends Activity {
         codeField.setVisibility(paired ? View.GONE : View.VISIBLE);
         goBtn.setText(paired ? "Retry" : "Connect");
         if (saved != null) field.setText(saved.replace("http://", "").replaceAll("/$", ""));
+        if (changeBtn != null) changeBtn.setVisibility(saved != null ? View.VISIBLE : View.GONE);
         if (message != null) {
             hint.setText(message);
         } else if (paired) {
@@ -405,7 +442,10 @@ public class MainActivity extends Activity {
         } else if (web.canGoBack()) {
             web.goBack();
         } else {
-            finish();
+            // At the root of the panel there is nowhere to go back to, so land on
+            // the setup screen: once paired, this is the only route to the address
+            // field, and exiting instead stranded anyone who moved the Mac.
+            showSetup(null);
         }
     }
 
