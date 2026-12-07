@@ -692,7 +692,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         client = self.headers.get("X-Forwarded-For") or self.client_address[0]
         ts = time.strftime("%H:%M:%S")
-        sys.stderr.write(f"[chat-ui-gw] {ts} {client} " + (fmt % args) + "\n")
+        # Record the Host too: name/port/IP are three different entry points to
+        # this panel (tailscale serve :80, the raw-TCP forward, the LAN IP), and
+        # without it a log line cannot say which one a device actually used.
+        host = self.headers.get("Host") or "-"
+        sys.stderr.write(f"[chat-ui-gw] {ts} {client} host={host} " + (fmt % args) + "\n")
 
     # -- plumbing
     def _json(self, obj, code=200):
