@@ -7,8 +7,8 @@ send prompts and answer approvals, so the network layer must be the gate.
 
 - Home routers sit behind CGNAT often enough that there is no inbound identity
   to forward to.
-- Cloudflare WARP is installed for MT5's MQL5 login and egresses traffic, so the
-  public IP is Cloudflare's — nothing to forward.
+- A VPN client (for example Cloudflare WARP) egresses this host's traffic, so the
+  public IP belongs to the VPN provider — nothing to forward.
 - A shell-driving endpoint on a forwarded port, gated only by a token over plain
   HTTP, hands the credential to anyone on the path.
 
@@ -159,9 +159,9 @@ about 10 minutes of a dead path instead of hours.
 never became usable: `BackendState` stayed `NeedsLogin`, and both `tailscale up`
 and `tailscale login` **hung with no `AuthURL` ever printed**, while the
 identical commands against the userspace socket returned a login URL at once.
-The likely cause is WARP intercepting the root daemon's egress — the same quirk
-that breaks MT5's MQL5 login — and `*.tailscale.com` is now excluded from WARP's
-tunnel, so that cause may already be gone. **Retest once before telling the user
+The likely cause is WARP intercepting the root daemon's egress — a quirk seen
+with other services on the same host — and `*.tailscale.com` is now excluded from
+WARP's tunnel, so that cause may already be gone. **Retest once before telling the user
 it cannot work**; the only thing root buys is a possible direct route, worth
 roughly 30–60 ms on a chat panel.
 
@@ -183,8 +183,8 @@ If you attempt it anyway, in this order:
 ## Observed deployment (this tailnet)
 
 - Node: `<machine>` → `<machine>.<tailnet>.ts.net`, `100.x.y.z`.
-- Tablet: `LAVIE Tab 9QHD1` → `100.x.y.w`, Android, appears as
-  `100.x.y.w` in `tailscale status`.
+- Tablet: an Android device → `100.x.y.w`, appears under that address in
+  `tailscale status`.
 - Path is **DERP-relayed** (`Relay: sin`) when the two devices are on different
   networks: userspace mode has no inbound mapping, so there is nothing for the
   peers to hole-punch through. This is not a fault — traffic is still WireGuard
@@ -229,7 +229,7 @@ warp-cli disconnect && warp-cli connect           # apply
 - This is hygiene, not a performance fix: it did **not** restore UDP or move the
   path off the relay. Never promise a direct connection on the strength of it.
 - If the tunnel will not establish at all, switch WARP to DNS-only for the
-  session — do not uninstall it, since MT5's MQL5 login depends on WARP.
+  session — do not uninstall it if other software on the host depends on it.
 
 ## Client side
 

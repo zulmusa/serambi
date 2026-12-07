@@ -25,8 +25,8 @@ browser), type the code once, and it opens straight into your agent from then on
 
 | For | Get | What it is |
 | --- | --- | --- |
-| **Android tablet or phone** | [Serambi-0.1.1-android.apk](https://github.com/zulmusa/serambi/releases/latest) | the full app — own icon, no browser chrome |
-| **Mac** | [Serambi-0.1.1-macOS.dmg](https://github.com/zulmusa/serambi/releases/latest) | a desktop app — Dock icon, own window, Settings |
+| **Android tablet or phone** | [Serambi-0.1.2-android.apk](https://github.com/zulmusa/serambi/releases/latest) | the full app — own icon, no browser chrome |
+| **Mac** | [Serambi-0.1.2-macOS.dmg](https://github.com/zulmusa/serambi/releases/latest) | a desktop app — Dock icon, own window, Settings |
 | **The panel itself** | *no download* | two files in this repo: clone it and run `./scripts/install.sh` |
 
 Both downloads are **clients**. They need a panel running on a machine you
@@ -204,7 +204,7 @@ Regenerate the launch agents any time:
 
 ```bash
 serambi --lan        # binds 0.0.0.0, prints the URL
-serambi --pair       # one-time code, single use, 15 minutes
+serambi --pair       # one-time code, single use, 30 minutes
 ```
 
 Type the code on the tablet's lock screen. The device stores a token and stays
@@ -231,12 +231,15 @@ cost you an evening: a proxy is not localhost, publishing means disabling the
 idle exit, never retire a working tunnel before the replacement authenticates,
 and some VPNs block the UDP that Tailscale prefers.
 
+If something does not work, `docs/troubleshooting.md` is ordered by symptom and
+says how to prove which layer is at fault before changing anything.
+
 ---
 
 ## Android app
 
 A 45 KB WebView shell, built with the SDK tools directly — no Gradle, no
-network. Download `Serambi-0.1.1-android.apk` from
+network. Download `Serambi-0.1.2-android.apk` from
 [Releases](https://github.com/zulmusa/serambi/releases/latest) if you just want
 the app.
 
@@ -263,7 +266,7 @@ A real `.app` for the desk: own Dock icon, own window and menu bar, no browser
 chrome. 980 KB, built from `native/` with the Xcode command line tools — no
 Xcode project, no signing identity required.
 
-Download `Serambi-0.1.1-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
+Download `Serambi-0.1.2-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
 and drag the app to Applications. It is ad-hoc signed rather than notarised, so
 macOS blocks the first launch — allow it once in **System Settings ▸ Privacy &
 Security ▸ Open Anyway**, or clear the flag with

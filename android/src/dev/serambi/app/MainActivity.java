@@ -226,7 +226,15 @@ public class MainActivity extends Activity {
         changeBtn = reset;
 
         TextView ver = new TextView(this);
-        ver.setText("v1.6");
+        // Read it from the manifest instead of a literal: a hardcoded string
+        // drifted from the real version twice, and a version label that lies is
+        // worse than none — it makes "which build am I running?" unanswerable.
+        String vname = "?";
+        try {
+            vname = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        ver.setText("v" + vname);
         ver.setTextColor(MUTED);
         ver.setTextSize(11);
         ver.setGravity(Gravity.CENTER);

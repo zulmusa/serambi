@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="Serambi"
 BUNDLE_ID="dev.serambi.app"
-VERSION="0.1.1"
+VERSION="0.1.2"
 TITLE="Serambi"
 
 BUILD="build"
