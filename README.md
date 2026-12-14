@@ -80,7 +80,13 @@ model you are talking to should not mean finding a different app.
 - not a chatbot, and not a model — you need Hermes Agent installed and working
 - not a hosted service; there is no server of mine in the path, ever
 - not multi-user: one operator, one machine, one token. Treat the URL as a credential
-- not cross-platform yet: launch agents, `lsof` and the desktop app are macOS
+- **not macOS-only.** The panel is one Python file on the standard library, and
+  runs anywhere Hermes runs — Linux, macOS, and in principle Windows. What *is*
+  macOS today is the **installer and service supervision** (it writes launchd
+  agents), the bash launcher, and the optional desktop app. On Linux you can run
+  `python3 server_gw.py` by hand with the `SERAMBI_*` env keys and point the
+  Android app at it; nobody has packaged a systemd unit yet, and Windows has no
+  service wrapper or non-bash launcher. Both are untested, not impossible.
 
 ### Who it is for
 
@@ -170,7 +176,8 @@ work without these:
 | **Hermes Agent installed** | the panel speaks Hermes' gateway WebSocket | `hermes --version` |
 | **A python that can `import hermes_cli.gateway_client`** | the server runs on Hermes' own environment venv | `serambi --doctor` |
 | **`state.db` with your sessions** | the transcript comes from it | `serambi --doctor` |
-| macOS | launch agents, `lsof`, and the optional desktop app | — |
+| **macOS, for the installer** | it writes launchd agents and uses `lsof`; the panel itself is OS-agnostic Python | `sw_vers` |
+| Linux / Windows | **not supported yet** — no systemd unit or service wrapper ships; run the panel by hand and you are on your own | — |
 
 Optional: **Tailscale** for remote access, **Android SDK + JDK 17** for the
 tablet app.
