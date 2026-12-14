@@ -1561,7 +1561,10 @@ window.onerror = function (msg, src, line, col) {
     lab.className = "lab";
     lab.textContent = "Thinking level";
     el.msEfforts.appendChild(lab);
-    const cur = (currentMeta && currentMeta.reasoning) || "";
+    const own = (currentMeta && currentMeta.reasoning) || "";
+    const inherited = own ? "" : ((catalogue.default && catalogue.default.effort) || "");
+    const cur = own || inherited;
+    if (inherited) lab.textContent = "Thinking level · inherited " + inherited;
     (catalogue.efforts || []).forEach((e) => {
       const b = document.createElement("button");
       b.className = "eff" + (e === cur ? " on" : "");

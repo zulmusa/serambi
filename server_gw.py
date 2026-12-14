@@ -157,7 +157,11 @@ def agent_defaults(agent: str) -> dict:
         with open(_config_path(agent)) as fh:
             doc = YAML().load(fh) or {}
         model = doc.get("model") or {}
-        return {"model": model.get("default"), "provider": model.get("provider")}
+        agent_cfg = doc.get("agent") or {}
+        return {"model": model.get("default"), "provider": model.get("provider"),
+                # A session with no explicit level inherits this one, so the panel
+                # can show what is actually in force instead of nothing.
+                "effort": agent_cfg.get("reasoning_effort")}
     except Exception as exc:
         return {"error": "%s: %s" % (type(exc).__name__, exc)}
 
