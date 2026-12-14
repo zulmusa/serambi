@@ -60,6 +60,36 @@ DATA_DIR = _data_dir()
 HERMES_DIR = os.path.expanduser(os.environ.get("HERMES_HOME")
                                 or os.path.join(HOME, ".hermes"))
 HERMES_HOME = os.path.join(HERMES_DIR, "hermes-agent")
+# --- agents ---------------------------------------------------------------
+# One Hermes install can host several agents: the default profile, plus one per
+# directory under profiles/. Each keeps its own state.db, so a panel pinned to
+# the default silently shows a single agent's conversations and makes the rest
+# look absent rather than unlisted.
+def _agent_dbs() -> dict:
+    """id -> state.db path. 'default' is this install; the rest are profiles.
+    Only ids found here are ever opened, so a request cannot walk the disk."""
+    found = {"default": STATE_DB}
+    root = os.path.join(HERMES_DIR, "profiles")
+    try:
+        for name in sorted(os.listdir(root)):
+            if name.startswith("."):
+                continue
+            candidate = os.path.join(root, name, "state.db")
+            if os.path.isfile(candidate):
+                found[name] = candidate
+    except OSError:
+        pass
+    return found
+
+
+def agent_db(agent_id: str) -> str:
+    """Path for an agent id, falling back to this install."""
+    return _agent_dbs().get(agent_id or "default", STATE_DB)
+
+
+DEFAULT_AGENT = "default"
+
+
 STATE_DB = os.path.expanduser(os.environ.get("SERAMBI_STATE_DB")
                               or os.path.join(HERMES_DIR, "state.db"))
 BLOCKS_DIR = os.path.expanduser(
@@ -479,7 +509,7 @@ def build_id() -> str:
         return "0"
 
 
-def session_signature(session_id: str):
+def session_signature(session_id: str, agent: str | None = None):
     """Cheap change signal: does this session have new transcript rows?
 
     A session's turns can be driven by another surface (the desktop app, the
@@ -487,7 +517,7 @@ def session_signature(session_id: str):
     panel has no way to know something changed. Counting rows is the cheapest
     honest answer.
     """
-    path = STATE_DB
+    path = agent_db(agent)
     import sqlite3
 
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=4)
@@ -503,14 +533,15 @@ def session_signature(session_id: str):
         con.close()
 
 
-def session_history(session_id: str, limit: int = 4000) -> list:
+def session_history(session_id: str, limit: int = 4000,
+                    agent: str | None = None) -> list:
     """The whole transcript, straight from state.db.
 
     The gateway's session.open returns a context-window slice (~250 rows on a
     long session), so a panel fed only by it silently shows a fraction of the
     conversation. state.db has every persisted message.
     """
-    path = STATE_DB
+    path = agent_db(agent)
     import sqlite3
 
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=6)
@@ -536,7 +567,8 @@ def session_history(session_id: str, limit: int = 4000) -> list:
     return out
 
 
-def db_sessions(limit: int = 300, cron_limit: int = 40) -> list:
+def db_sessions(limit: int = 300, cron_limit: int = 40,
+                agent: str | None = None) -> list:
     """Every non-archived session, straight from state.db.
 
     `session.list` hides rows whose ending was untidy and appears to window by
@@ -549,7 +581,7 @@ def db_sessions(limit: int = 300, cron_limit: int = 40) -> list:
     """
     import sqlite3
 
-    path = STATE_DB
+    path = agent_db(agent)
     out = []
     base = """
         SELECT s.id, COALESCE(s.title,'') AS title, COALESCE(s.source,'') AS source,
@@ -950,7 +982,8 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 self._json({"error": "session required"}, 400)
                 return
             try:
-                self._json(dict(session_signature(sid), session_id=sid,
+                agent = (q.get("agent") or [DEFAULT_AGENT])[0]
+                self._json(dict(session_signature(sid, agent), session_id=sid,
                                 build=build_id()))
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
@@ -993,18 +1026,45 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             finally:
                 fh.close()
             return
+        if path == "/api/agents":
+            import sqlite3 as _sq
+            out = []
+            for aid, dbp in _agent_dbs().items():
+                n, last = 0, None
+                try:
+                    con = _sq.connect(f"file:{dbp}?mode=ro", uri=True, timeout=4)
+                    try:
+                        row = con.execute(
+                            "SELECT COUNT(*), MAX(COALESCE(last_activity_at, started_at)) "
+                            "FROM sessions WHERE COALESCE(archived,0)=0").fetchone()
+                        n, last = (row[0] or 0), row[1]
+                    finally:
+                        con.close()
+                except Exception:
+                    pass
+                out.append({"id": aid, "label": aid, "sessions": n, "last": last,
+                            # Sending runs through this install's gateway, which
+                            # speaks for one agent. Pretending otherwise would put
+                            # a composer in front of a mailbox nobody reads.
+                            "can_send": aid == DEFAULT_AGENT})
+            out.sort(key=lambda a: (a["id"] != DEFAULT_AGENT, -(a["last"] or 0)))
+            self._json({"agents": out, "default": DEFAULT_AGENT})
+            return
         if path == "/api/sessions":
-            rows = db_sessions()
+            qa = parse_qs(urlparse(self.path).query)
+            agent = (qa.get("agent") or [DEFAULT_AGENT])[0]
+            rows = db_sessions(agent=agent)
             live = {}
-            try:
-                res = BRIDGE.rpc("session.list", limit=200, include_hidden=True)
-                for s in (res or {}).get("sessions") or []:
-                    sid = s.get("session_id") or s.get("id")
-                    if sid:
-                        live[sid] = s
-            except Exception as exc:
-                # The DB list stands on its own; the gateway adds only live state.
-                sys.stderr.write(f"[chat-ui-gw] live session list failed: {exc}\n")
+            if agent == DEFAULT_AGENT:
+                try:
+                    res = BRIDGE.rpc("session.list", limit=200, include_hidden=True)
+                    for s in (res or {}).get("sessions") or []:
+                        sid = s.get("session_id") or s.get("id")
+                        if sid:
+                            live[sid] = s
+                except Exception as exc:
+                    # The DB list stands on its own; the gateway adds only live state.
+                    sys.stderr.write(f"[chat-ui-gw] live session list failed: {exc}\n")
             seen = set()
             for r in rows:
                 g = live.get(r["id"]) or {}
@@ -1065,8 +1125,24 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
         if path == "/api/open":
             body = self._read_json()
             sid = body.get("session_id")
+            agent = str(body.get("agent") or DEFAULT_AGENT)
             if not sid:
                 self._json({"error": "session_id required"}, 400)
+                return
+            if agent != DEFAULT_AGENT:
+                # Nothing can resume a session on an agent this gateway does not
+                # speak for, so serve the transcript straight out of that agent's
+                # own state.db and say plainly that it is read-only.
+                try:
+                    hist = session_history(sid, agent=agent)
+                except Exception as exc:
+                    self._json({"error": str(exc)}, 500)
+                    return
+                if not hist:
+                    self._json({"error": "no messages in that session"}, 404)
+                    return
+                self._json({"session_id": sid, "messages": hist, "history": "full",
+                            "title": None, "read_only": True})
                 return
             try:
                 snap = BRIDGE.rpc("session.resume", session_id=sid)
@@ -1092,11 +1168,13 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
         if path == "/api/history":
             q = parse_qs(urlparse(self.path).query)
             sid = (q.get("session") or [""])[0]
+            agent = (q.get("agent") or [DEFAULT_AGENT])[0]
             if not sid:
                 self._json({"error": "session required"}, 400)
                 return
             try:
-                self._json({"session_id": sid, "messages": session_history(sid)})
+                self._json({"session_id": sid,
+                            "messages": session_history(sid, agent=agent)})
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
@@ -1233,6 +1311,12 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
     # -- send: subscribe FIRST, then submit, so no early delta is missed
     def _handle_send(self):
         body = self._read_json()
+        agent = str(body.get("agent") or DEFAULT_AGENT)
+        if agent != DEFAULT_AGENT:
+            self._json({"error": "This agent is read-only here: the panel's gateway "
+                                 "speaks for '%s'. Open its own session on the Mac to reply."
+                                 % DEFAULT_AGENT}, 409)
+            return
         sid = body.get("session_id")
         text = (body.get("text") or "").strip()
         quote = body.get("quote") or None

@@ -55,12 +55,25 @@ say ""
 
 # ---------------------------------------------------------------- 1. Hermes
 say "[1/5] Finding Hermes Agent…"
+# A usable interpreter imports the bridge AND websockets. Testing both is the
+# difference between "found a python" and "found a python that can work".
+can_run() {
+  env -u PYTHONPATH "$1" -c "import sys; sys.path.insert(0, '$HOME/.hermes/hermes-agent'); import websockets, hermes_cli.gateway_client" 2>/dev/null
+}
+
 if [ -z "$VENV" ]; then
   if [ -n "${SERAMBI_VENV_PY:-}" ] && [ -x "${SERAMBI_VENV_PY}" ]; then
     VENV="$SERAMBI_VENV_PY"
   else
-    for p in "$HOME"/.hermes/installs/*/environments/*/venv/bin/python; do
-      [ -x "$p" ] && { VENV="$p"; break; }
+    # Prefer an interpreter that survives a Hermes update. The per-session venvs
+    # under installs/*/environments/* are garbage-collected: pinning one made the
+    # panel exit 127 (no such file) the day it was collected, taking the whole
+    # panel down with it.
+    for p in "${SERAMBI_HOME:-$HOME/.serambi}/venv/bin/python" \
+             "$HOME"/.hermes/tools/python-*/bin/python3 \
+             "$HOME"/.hermes/installs/*/environments/*/venv/bin/python; do
+      [ -x "$p" ] || continue
+      if can_run "$p"; then VENV="$p"; break; fi
     done
   fi
 fi
@@ -76,8 +89,8 @@ fi
      ./scripts/install.sh --venv /path/to/venv/bin/python"
 
 [ -x "$VENV" ] || die "  Not executable: $VENV"
-env -u PYTHONPATH "$VENV" -c "import hermes_cli.gateway_client" 2>/dev/null || die \
-"  That python cannot import hermes_cli.gateway_client.
+can_run "$VENV" || die \
+"  That python cannot import hermes_cli.gateway_client and websockets.
 
      $VENV
 

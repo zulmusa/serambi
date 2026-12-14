@@ -451,6 +451,12 @@ window.onerror = function (msg, src, line, col) {
       </div>
       <button class="icon-btn" id="refresh" title="Refresh conversations">↻</button>
     </div>
+    <div style="display:flex;gap:8px;align-items:center;padding:0 10px 8px">
+      <label for="agentSel" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Agent</label>
+      <select id="agentSel" title="Which agent's conversations to show"
+        style="flex:1;min-width:0;padding:7px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;font-size:12px;outline:none">
+      </select>
+    </div>
     <div style="padding:0 10px 8px">
       <input id="search" type="search" placeholder="Search sessions…"
         style="width:100%; padding:7px 10px; border-radius:9px; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; font-size:12px; outline:none" />
@@ -532,7 +538,7 @@ window.onerror = function (msg, src, line, col) {
     themeDarkOpt: $("#themeDarkOpt"), themeLightOpt: $("#themeLightOpt"),
     changeAddress: $("#changeAddress"), smNote: $("#smNote"),
     conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
-    search: $("#search"),
+    search: $("#search"), agentSel: $("#agentSel"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -540,6 +546,11 @@ window.onerror = function (msg, src, line, col) {
   };
 
   let filterText = "";
+
+  // Which agent's conversations are on screen. Persisted so a tablet stays on
+  // the agent it was left on rather than silently resetting to the default.
+  let agent = lsGet("awang-agent") || "default";
+  let canSend = true;
 
   let sessions = [];
   let current = null;         // session id
@@ -586,7 +597,8 @@ window.onerror = function (msg, src, line, col) {
     if (document.hidden) return;   // closed/minimised: no traffic, no wakeups
     const sid = current;
     try {
-      const r = await fetch("/api/sig?session=" + encodeURIComponent(sid));
+      const r = await fetch("/api/sig?session=" + encodeURIComponent(sid)
+                            + "&agent=" + encodeURIComponent(agent));
       const d = await r.json();
       if (d.error || current !== sid) return;
       const now = d.count + ":" + d.last;
@@ -1425,9 +1437,50 @@ window.onerror = function (msg, src, line, col) {
   });
 
   /* ---------- sessions ---------- */
+  async function loadAgents() {
+    try {
+      const r = await fetch("/api/agents");
+      const d = await r.json();
+      const list = d.agents || [];
+      el.agentSel.innerHTML = "";
+      list.forEach((a) => {
+        const o = document.createElement("option");
+        o.value = a.id;
+        o.textContent = a.id === "default" ? "default (this Mac)" : a.id;
+        o.title = a.sessions + " sessions" + (a.can_send ? "" : " · read-only");
+        el.agentSel.appendChild(o);
+      });
+      if (!list.some((a) => a.id === agent)) agent = d.default || "default";
+      el.agentSel.value = agent;
+      const me = list.find((a) => a.id === agent) || {};
+      canSend = me.can_send !== false;
+      // Say why the composer is closed, rather than leaving a box that swallows
+      // typing because no gateway speaks for this agent.
+      el.input.disabled = !canSend;
+      el.send.disabled = !canSend;
+      el.input.placeholder = canSend ? "Message…"
+        : "Read-only — no gateway is attached to this agent";
+    } catch (e) {
+      el.agentSel.innerHTML = "<option value='default'>default (this Mac)</option>";
+    }
+  }
+
+  el.agentSel.addEventListener("change", async () => {
+    agent = el.agentSel.value;
+    lsSet("awang-agent", agent);
+    current = null;
+    currentMeta = null;
+    messages = [];
+    sig = "";
+    el.messages.innerHTML = "";
+    el.chatTitle.textContent = "Select a session";
+    await loadAgents();
+    await loadSessions();
+  });
+
   async function loadSessions() {
     try {
-      const r = await fetch("/api/sessions");
+      const r = await fetch("/api/sessions?agent=" + encodeURIComponent(agent));
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       sessions = d.sessions || [];
@@ -1514,7 +1567,7 @@ window.onerror = function (msg, src, line, col) {
     try {
       const r = await fetch("/api/open", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: id }),
+        body: JSON.stringify({ session_id: id, agent: agent }),
       });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
@@ -1662,7 +1715,7 @@ window.onerror = function (msg, src, line, col) {
     try {
       const res = await fetch("/api/send", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: current, text, quote }),
+        body: JSON.stringify({ session_id: current, text, quote, agent: agent }),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({ error: res.statusText }));
@@ -1789,7 +1842,7 @@ window.onerror = function (msg, src, line, col) {
   });
 
   /* ---------- boot ---------- */
-  loadSessions().then(() => {
+  loadAgents().then(loadSessions).then(() => {
     const first = sessions.find((s) => s.running) || sessions[0];
     if (first) openSession(first.id);
   });
