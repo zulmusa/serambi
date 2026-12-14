@@ -9,10 +9,10 @@ Wants=network.target
 [Service]
 Type=simple
 WorkingDirectory=__APP_DIR__
-Environment=SERAMBI_HOME=__DATA_DIR__
-Environment=SERAMBI_HOST=__HOST__
-Environment=SERAMBI_PORT=__PORT__
-Environment=SERAMBI_IDLE_EXIT_S=__IDLE__
+# config.env is the same file the launcher reads, so there is one place to edit.
+# A hardcoded Environment= list meant anything else added there (viewer mode, a
+# different DB) silently did not reach the service.
+EnvironmentFile=__DATA_DIR__/config.env
 ExecStart=__VENV__ __APP_DIR__/server_gw.py
 Restart=always
 RestartSec=3

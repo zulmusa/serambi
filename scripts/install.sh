@@ -58,6 +58,11 @@ say "[1/5] Finding Hermes Agent…"
 # A usable interpreter imports the bridge AND websockets. Testing both is the
 # difference between "found a python" and "found a python that can work".
 can_run() {
+  # Viewer-only: nothing to bridge to, so any working python3 is enough.
+  if [ "${SERAMBI_NO_GATEWAY:-0}" = "1" ]; then
+    env -u PYTHONPATH "$1" -c "import sys" 2>/dev/null
+    return $?
+  fi
   env -u PYTHONPATH "$1" -c "import sys; sys.path.insert(0, '$HOME/.hermes/hermes-agent'); import websockets, hermes_cli.gateway_client" 2>/dev/null
 }
 
@@ -136,6 +141,9 @@ mkdir -p "$(dirname "$CFG")"
   printf 'SERAMBI_IDLE_EXIT_S=0\n'
   printf 'SERAMBI_VENV_PY=%s\n' "$VENV"
   printf 'SERAMBI_LABEL=%s\n' "$PREFIX"
+  # Viewer-only: read transcripts, never dial a gateway. For a machine without
+  # Hermes (a read-only display) and for tests that must not touch a real agent.
+  [ "${SERAMBI_NO_GATEWAY:-0}" = "1" ] && printf 'SERAMBI_NO_GATEWAY=1\n' 
   [ -n "${SERAMBI_STATE_DB:-}" ] && printf 'SERAMBI_STATE_DB=%s\n' "$SERAMBI_STATE_DB"
 } >"$CFG"
 chmod 600 "$CFG"
