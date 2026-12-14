@@ -1,16 +1,29 @@
 # Serambi
 
-**A sidecar you put next to [Hermes Agent](https://github.com/NousResearch/hermes-agent) so you can use it from your tablet — or any browser — on your own network.**
+<img src="docs/img/panel-tablet.png" width="290" align="right" alt="Serambi running on a tablet">
 
-Hermes runs on your computer and does the work. Serambi is the pane of glass:
-reply to a specific message, watch a turn stream live, answer the approval card
-that gates a shell command, all from the sofa.
+### Your Hermes agent, on the couch.
 
-Nothing is published to the open internet. By default it listens on loopback
-only. For a tablet elsewhere you can either stay on your LAN, or join both
-devices to a private Tailscale mesh — which is a third party in the *path*, even
-though it cannot read the traffic. That distinction is explained properly in
-[Remote access: what the tunnel sees](#remote-access-what-the-tunnel-sees).
+You already use [Hermes Agent](https://github.com/NousResearch/hermes-agent) at
+your desk. Serambi puts that same conversation on the tablet by your bed, the
+phone in the kitchen, the old laptop on the sofa — a real app with its own icon,
+not a browser tab you have to go hunting for.
+
+The Mac still does the work. Nothing is published to the open internet.
+
+**Three times this beats walking back to the desk:**
+
+- **11 p.m., already in bed.** *"Did the backup finish?"* Read the answer without
+  getting up to check a terminal.
+- **Hands wet in the kitchen.** A turn is blocked waiting for you to approve a
+  shell command — tap **Allow** on the phone instead of abandoning it.
+- **On the sofa, mid-conversation.** Reply to *that* message rather than scrolling
+  back to work out what "it" referred to.
+
+By default it listens on loopback only. To reach it from a tablet elsewhere, stay
+on your LAN or join both devices to a private Tailscale mesh — a third party in
+the *path*, even though it cannot read the traffic. That distinction is spelled
+out in [Remote access](#remote-access-what-the-tunnel-sees).
 
 ```bash
 git clone https://github.com/zulmusa/serambi && cd serambi
@@ -18,7 +31,7 @@ git clone https://github.com/zulmusa/serambi && cd serambi
 ./bin/serambi --lan --pair    # prints an address and a one-time code
 ```
 
-Then install the Android shell on the tablet (or just open the address in a
+Then install the Android shell on the tablet (or just open the address in any
 browser), type the code once, and it opens straight into your agent from then on.
 
 ## Download
@@ -35,6 +48,16 @@ first launch ([why](https://github.com/zulmusa/serambi/releases/latest)).
 
 Building from source skips all of it: `./scripts/install.sh` for the panel,
 `cd native && ./build.sh` for the Mac app, `cd android && ./build.sh` for the APK.
+
+## What it looks like
+
+![The Serambi panel in a desktop browser](docs/img/panel-desktop.png)
+
+The panel renders the transcript straight from Hermes' own store: markdown,
+tables, images and video, a live turn streaming in, approval cards you can answer,
+and a reply arrow on every bubble. The agent picker, the model chip and the
+thinking-level control are in the same screen — because switching which agent or
+model you are talking to should not mean finding a different app.
 
 ---
 
@@ -119,11 +142,16 @@ More setup detail and the traps: [docs/wan-access.md](docs/wan-access.md).
 
 ## Keywords
 
-So the right people can find it — Hermes Agent sidecar, web UI for a local LLM
-agent, tablet client for an AI agent, self-hosted agent chat panel, AI agent
-remote access without a cloud, Tailscale-served web app, Hermes gateway client,
-Android WebView agent client, local-first LLM interface, approval-gated shell
-access UI.
+Search terms this is meant to answer — if you found it by one of these, it is the
+right tool: **Hermes Agent sidecar**, **use Hermes Agent from a tablet**, **AI
+agent web UI self-hosted**, **chat with my local agent from my phone**, **remote
+access to an AI agent without a cloud**, **Tailscale web app**, **LAN-only agent
+client**, **approval-gated shell access UI**, **Android client for a local LLM
+agent**, **second screen for my coding agent**, **agent on my nightstand**,
+**local-first agent interface**, **Hermes gateway client**.
+
+Not for you if: you want a hosted product, you have no always-on machine to run
+the agent on, or you would rather not run anything yourself.
 
 ---
 
@@ -348,8 +376,11 @@ in the tool is gated behind it.
 - **Star the repo** — that's how the next person searching for this finds it
 - **Report a bug or a rough edge** — an issue with the version and the exact
   command is worth more than a donation
-- **Donations** are welcome too. The link isn't live yet; ask in an issue and it
-  will be. Nothing here is ever gated behind it.
+- **Tell one person** who keeps walking back to their desk to check on an agent
+
+No donations yet — there is no link to click, so nothing here pretends otherwise.
+If it ever appears it will be optional, and nothing in the tool will be gated
+behind it.
 
 ## Contributing
 

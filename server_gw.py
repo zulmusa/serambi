@@ -89,6 +89,11 @@ def agent_db(agent_id: str) -> str:
 
 DEFAULT_AGENT = "default"
 
+# Viewer-only mode: read transcripts straight from the databases and never touch a
+# gateway. For a panel on a machine that does not run Hermes (docs screenshots, a
+# read-only wall display), where dialling a gateway would only hang and fail.
+NO_GATEWAY = os.environ.get("SERAMBI_NO_GATEWAY", "").strip() not in ("", "0", "false")
+
 # The model catalogue comes from Hermes' own inventory — the same payload the
 # CLI and desktop pickers use — so the list cannot drift from what the agent can
 # actually run. It costs ~1s and hits disk caches, so it is cached per agent.
@@ -1229,7 +1234,7 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             agent = (qa.get("agent") or [DEFAULT_AGENT])[0]
             rows = db_sessions(agent=agent)
             live = {}
-            if agent == DEFAULT_AGENT:
+            if agent == DEFAULT_AGENT and not NO_GATEWAY:
                 try:
                     res = BRIDGE.rpc("session.list", limit=200, include_hidden=True)
                     for s in (res or {}).get("sessions") or []:
@@ -1312,6 +1317,9 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             sid = (body.get("session_id") or "").strip()
             effort = (body.get("effort") or "").strip().lower()
             agent = str(body.get("agent") or DEFAULT_AGENT)
+            if NO_GATEWAY:
+                self._json({"error": "viewer-only panel: it has no gateway"}, 409)
+                return
             if not sid or effort not in EFFORTS:
                 self._json({"error": "session_id and a valid effort required"}, 400)
                 return
@@ -1377,7 +1385,7 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             if not sid:
                 self._json({"error": "session_id required"}, 400)
                 return
-            if agent != DEFAULT_AGENT:
+            if NO_GATEWAY or agent != DEFAULT_AGENT:
                 # Nothing can resume a session on an agent this gateway does not
                 # speak for, so serve the transcript straight out of that agent's
                 # own state.db and say plainly that it is read-only.
@@ -1566,6 +1574,9 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
     def _handle_send(self):
         body = self._read_json()
         agent = str(body.get("agent") or DEFAULT_AGENT)
+        if NO_GATEWAY:
+            self._json({"error": "viewer-only panel: it has no gateway to send through"}, 409)
+            return
         sid = body.get("session_id")
         text = (body.get("text") or "").strip()
         quote = body.get("quote") or None

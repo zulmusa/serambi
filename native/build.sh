@@ -70,7 +70,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -106,4 +106,4 @@ else
 fi
 du -sh "${INSTALL_IT:+$INSTALL}" 2>/dev/null | awk '{print "size: "$1}' || true
 echo
-echo "First run: Serambi ▸ Set Server Address… (⌘,) to point it at your panel."
+echo "First run: Serambi ▸ Settings… (⌘,) to point it at your panel."
