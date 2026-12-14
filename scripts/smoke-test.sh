@@ -1,43 +1,73 @@
 #!/usr/bin/env bash
 # End-to-end check: does the panel answer, and does the auth gate actually gate?
 # Exits non-zero on the first failure so it can run in CI after an install.
+#
+# Uses python3 for the requests rather than curl: curl is absent on a fresh
+# Debian, and the panel itself cannot run without python3, so python3 is the one
+# dependency always present. (Found on a real Debian 13 install.)
 set -u
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CONFIG="${SERAMBI_CONFIG:-$SELF/config.env}"
+CONFIG="${SERAMBI_CONFIG:-}"
+_LIVE="${SERAMBI_HOME:-$HOME/.serambi}/config.env"
+[ -z "$CONFIG" ] && [ -f "$_LIVE" ] && CONFIG="$_LIVE"
+[ -z "$CONFIG" ] && [ -f "$SELF/config.env" ] && CONFIG="$SELF/config.env"
 # shellcheck disable=SC1090
-[ -f "$CONFIG" ] && . "$CONFIG"
+[ -n "$CONFIG" ] && [ -f "$CONFIG" ] && . "$CONFIG"
 PORT="${SERAMBI_PORT:-8791}"
 BASE="http://127.0.0.1:$PORT"
-fail=0
-ok()   { printf '  ok    %s\n' "$1"; }
-bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
+DATA="${SERAMBI_HOME:-$HOME/.serambi}"
 
-echo "Serambi smoke test — $BASE"
+exec python3 - "$BASE" "$DATA" <<'PY'
+import os, sys, urllib.error, urllib.request
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/health")
-[ "$code" = "200" ] && ok "health answers 200" || bad "health returned $code"
+base, data = sys.argv[1], sys.argv[2]
+failed = 0
 
-curl -s --max-time 5 "$BASE/api/health" | grep -q '"ready"' \
-  && ok "health reports readiness" || bad "health payload unexpected"
+def ok(msg):    print("  ok    %s" % msg)
+def bad(msg):
+    global failed
+    failed = 1
+    print("  FAIL  %s" % msg)
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/")
-[ "$code" = "200" ] && ok "UI is served" || bad "UI returned $code"
+def get(path, headers=None, timeout=5):
+    req = urllib.request.Request(base + path, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:
+        return 0, str(e)
 
-body=$(curl -s --max-time 5 "$BASE/")
-printf '%s' "$body" | grep -q 'Serambi' && ok "page is the panel" || bad "page title missing"
+print("Serambi smoke test - %s" % base)
+
+code, body = get("/api/health")
+ok("health answers 200") if code == 200 else bad("health returned %s" % code)
+ok("health reports readiness") if '"ready"' in body else bad("health payload unexpected")
+
+code, body = get("/")
+ok("UI is served") if code == 200 else bad("UI returned %s" % code)
+ok("page is the panel") if "Serambi" in body else bad("page title missing")
 
 # The gate: forwarded requests must NOT be trusted as local.
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-  -H 'X-Forwarded-For: 203.0.113.9' "$BASE/api/sessions")
-[ "$code" = "401" ] && ok "forwarded request without token is refused" \
-  || bad "forwarded request returned $code (expected 401)"
+code, _ = get("/api/sessions", {"X-Forwarded-For": "203.0.113.9"})
+ok("forwarded request without token is refused") if code == 401 \
+    else bad("forwarded request returned %s (expected 401)" % code)
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-  -H "Cookie: awang_token=$(cat "${SERAMBI_HOME:-$HOME/.serambi}/.access-token" 2>/dev/null)" \
-  -H 'X-Forwarded-For: 203.0.113.9' "$BASE/api/sessions")
-[ "$code" = "200" ] && ok "forwarded request with token is allowed" \
-  || bad "token request returned $code (expected 200)"
+token = ""
+try:
+    token = open(os.path.join(data, ".access-token")).read().strip()
+except OSError:
+    pass
+if token:
+    code, _ = get("/api/sessions", {"X-Forwarded-For": "203.0.113.9",
+                                    "Cookie": "awang_token=" + token})
+    ok("forwarded request with token is allowed") if code == 200 \
+        else bad("token request returned %s (expected 200)" % code)
+else:
+    bad("no access token at %s/.access-token" % data)
 
-echo
-[ "$fail" = "0" ] && echo "all checks passed" || echo "FAILURES — see above"
-exit "$fail"
+print()
+print("all checks passed" if not failed else "FAILURES - see above")
+sys.exit(failed)
+PY

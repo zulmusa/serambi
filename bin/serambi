@@ -106,7 +106,31 @@ print(n) if n and d.get("BackendState")=="Running" else sys.exit(1)' 2>/dev/null
 }
 
 # ---------------------------------------------------------------- server ops
-alive()      { curl -s --max-time 1 -o /dev/null "$LOCAL_URL""api/health" 2>/dev/null; }
+# curl is not a given: a fresh Debian has no curl, and minimal images often lack
+# it. Every probe here falls back to wget, then to the python that runs the panel.
+http_get() {   # http_get <url> [timeout]
+  local url="$1" t="${2:-2}"
+  if command -v curl >/dev/null 2>&1; then
+    curl -s --max-time "$t" "$url" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -T "$t" -O - "$url" 2>/dev/null
+  else
+    "${SERAMBI_VENV_PY:-python3}" -c 'import sys,urllib.request;print(urllib.request.urlopen(sys.argv[1], timeout=int(sys.argv[2])).read().decode())' "$url" "$t" 2>/dev/null
+  fi
+}
+
+http_post() {  # http_post <url>
+  local url="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -s -X POST --max-time 8 "$url" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -T 8 -O - --post-data='' "$url" 2>/dev/null
+  else
+    "${SERAMBI_VENV_PY:-python3}" -c 'import sys,urllib.request;r=urllib.request.Request(sys.argv[1], data=b"", method="POST");print(urllib.request.urlopen(r, timeout=8).read().decode())' "$url" 2>/dev/null
+  fi
+}
+
+alive()      { http_get "$LOCAL_URL""api/health" 1 >/dev/null 2>&1; }
 # Port lookup without assuming lsof: minimal Linux images often ship only ss or
 # fuser, and macOS ships no ss at all. Ordered by what is usually present.
 bound_all() {
@@ -225,7 +249,7 @@ if [ "$NEED_START" = "1" ]; then
 fi
 
 if [ "$PAIR" = "1" ]; then
-  CODE=$(curl -s -X POST "$LOCAL_URL""api/pair" \
+  CODE=$(http_post "$LOCAL_URL""api/pair" \
     | /usr/bin/python3 -c "import json,sys;print(json.load(sys.stdin).get('code') or '')" 2>/dev/null)
   IP=$(local_ip)
   TSNAME=$(tailnet_name 2>/dev/null || true)
