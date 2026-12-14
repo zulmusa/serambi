@@ -149,6 +149,24 @@ Notes and limits:
 - Firewall: the first run may prompt to allow Python on the private network. If
   you only use Tailscale, deny it — the tunnel reaches `127.0.0.1` directly.
 
+### Verify it on a machine you have
+
+A self-test that exercises the Windows path and prints a PASS/FAIL report — paste
+it into a GitHub issue if anything fails:
+
+```powershell
+$zip="$env:TEMP\serambi.zip"; $dst="$env:TEMP\serambi"
+iwr https://codeload.github.com/zulmusa/serambi/zip/refs/heads/main -OutFile $zip
+Expand-Archive $zip -DestinationPath $dst -Force
+powershell -ExecutionPolicy Bypass -File "$dst\serambi-main\scripts\windows-selftest.ps1" -TestTask
+```
+
+It runs a throwaway panel on port 8799 in a temp directory, checks `/api/health`,
+the UI, `/api/pair` and `/api/agents`, and (with `-TestTask`) proves Scheduled
+Task registration works for your user — then cleans up. It does not touch an
+existing Serambi install, and the installer dry-run only happens when Hermes is
+present.
+
 ### Remote access
 
 Install Tailscale for Windows, then:
