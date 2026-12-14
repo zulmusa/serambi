@@ -96,6 +96,23 @@ desk — on a tablet beside the bed, a phone in the kitchen, a laptop on the roa
 
 ---
 
+### How is this different from `hermes dashboard`?
+
+Hermes ships its own **Web Dashboard** (`hermes dashboard`) — a machine-level
+management surface for config, API keys, skills, MCP, cron, profiles and sessions,
+with a Chat tab that embeds the real TUI in the browser. It is the better tool
+for *managing* an agent. (The docs currently label that page *(Deprecated)*, but it
+still exists and still does all of that.)
+
+Serambi is deliberately narrower: a phone-and-tablet client. No config editor, no
+cron UI, no profile management. What it adds is the view from the sofa — an
+Android app and a macOS app with their own icons, a transcript laid out for
+portrait screens, reply-to-a-specific-message, and approval cards you can answer
+from the device in your hand.
+
+If you want to administer the agent from a browser, use `hermes dashboard`. If you
+want to read and answer it from the sofa, that is what this is for.
+
 ## Remote access: what the tunnel sees
 
 Optional, and worth understanding before you turn it on. Serambi works entirely
