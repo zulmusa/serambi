@@ -343,7 +343,9 @@ def log_crash(exc_type, exc, tb) -> None:
 class Bridge:
     """Owns the one gateway client; fans frames out to any number of readers."""
 
-    def __init__(self) -> None:
+    def __init__(self, home: str | None = None) -> None:
+        # home: another agent's profile directory. None means this install.
+        self.home = home
         self.loop = asyncio.new_event_loop()
         self.client = None
         self.subs: dict = {}
@@ -378,25 +380,43 @@ class Bridge:
     async def _serve(self) -> None:
         from hermes_cli.gateway_client import connect_gateway
 
-        async with connect_gateway() as client:
-            self.client = client
-            self.ready.set()
-            sys.stderr.write("[chat-ui-gw] gateway attached\n")
-            sys.stderr.flush()
-            while True:
-                ev = await client.events.get()
-                if isinstance(ev, Exception):
-                    raise RuntimeError(f"event stream error: {ev}")
-                params = ev.get("params") or {}
-                sid = params.get("session_id")
-                if not sid:
-                    continue
-                self._fanout(sid, {
-                    "kind": params.get("type"),
-                    "payload": params.get("payload") or {},
-                    "admission": params.get("admission_id"),
-                    "generation": params.get("execution_generation"),
-                })
+        # Another agent is a profile with its own home and its own gateway. The
+        # client resolves that home from a context-local scope, so bind it in
+        # this bridge's own thread — the default bridge keeps its own scope.
+        token = None
+        if self.home:
+            try:
+                from hermes_scope import push_state
+                token = push_state(home=self.home)
+            except Exception as exc:
+                sys.stderr.write(f"[chat-ui-gw] scope bind failed for {self.home}: {exc}\n")
+        try:
+            async with connect_gateway() as client:
+                self.client = client
+                self.ready.set()
+                sys.stderr.write("[chat-ui-gw] gateway attached\n")
+                sys.stderr.flush()
+                while True:
+                    ev = await client.events.get()
+                    if isinstance(ev, Exception):
+                        raise RuntimeError(f"event stream error: {ev}")
+                    params = ev.get("params") or {}
+                    sid = params.get("session_id")
+                    if not sid:
+                        continue
+                    self._fanout(sid, {
+                        "kind": params.get("type"),
+                        "payload": params.get("payload") or {},
+                        "admission": params.get("admission_id"),
+                        "generation": params.get("execution_generation"),
+                    })
+        finally:
+            if token is not None:
+                try:
+                    from hermes_scope import pop_state
+                    pop_state(token)
+                except Exception:
+                    pass
 
     # -- subscriptions
     def subscribe(self, sid: str) -> "queue.Queue":
@@ -453,6 +473,24 @@ class Bridge:
 
 
 BRIDGE = Bridge()
+
+_BRIDGES = {DEFAULT_AGENT: BRIDGE}
+_BRIDGE_LOCK = threading.Lock()
+
+
+def bridge_for(agent: str) -> "Bridge":
+    """The gateway client for an agent. Another agent is a profile directory
+    with its own gateway; the client ensures that gateway exists, so a reply
+    sent from here is delivered rather than silently dropped."""
+    agent = agent or DEFAULT_AGENT
+    with _BRIDGE_LOCK:
+        bridge = _BRIDGES.get(agent)
+        if bridge is None:
+            home = None if agent == DEFAULT_AGENT else os.path.dirname(agent_db(agent))
+            bridge = Bridge(home=home)
+            bridge.start()
+            _BRIDGES[agent] = bridge
+        return bridge
 
 
 # --------------------------------------------------------------------- helpers
@@ -1046,7 +1084,7 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                             # Sending runs through this install's gateway, which
                             # speaks for one agent. Pretending otherwise would put
                             # a composer in front of a mailbox nobody reads.
-                            "can_send": aid == DEFAULT_AGENT})
+                            "can_send": True})
             out.sort(key=lambda a: (a["id"] != DEFAULT_AGENT, -(a["last"] or 0)))
             self._json({"agents": out, "default": DEFAULT_AGENT})
             return
@@ -1312,11 +1350,6 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
     def _handle_send(self):
         body = self._read_json()
         agent = str(body.get("agent") or DEFAULT_AGENT)
-        if agent != DEFAULT_AGENT:
-            self._json({"error": "This agent is read-only here: the panel's gateway "
-                                 "speaks for '%s'. Open its own session on the Mac to reply."
-                                 % DEFAULT_AGENT}, 409)
-            return
         sid = body.get("session_id")
         text = (body.get("text") or "").strip()
         quote = body.get("quote") or None
@@ -1324,11 +1357,16 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             self._json({"error": "session_id and text required"}, 400)
             return
 
-        sub = BRIDGE.subscribe(sid)
+        bridge = bridge_for(agent)
+        if not bridge.ready.wait(timeout=90):
+            self._json({"error": "no gateway for agent '%s' after 90s (%s)"
+                                 % (agent, bridge.last_error or "no detail")}, 503)
+            return
+        sub = bridge.subscribe(sid)
         try:
             prompt = build_prompt(text, quote)
-            BRIDGE.ensure_session(sid)   # frames only flow for resumed sessions
-            receipt = BRIDGE.rpc("prompt.submit", session_id=sid,
+            bridge.ensure_session(sid)   # frames only flow for resumed sessions
+            receipt = bridge.rpc("prompt.submit", session_id=sid,
                                  input_id=uuid.uuid4().hex, text=prompt)
             admission = (receipt or {}).get("admission_id")
             self._sse_open()
