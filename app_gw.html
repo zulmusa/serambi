@@ -365,6 +365,29 @@
   .msg.role-user .chip,.msg.role-user .activity{display:none}
 
   .composer-wrap{flex:0 0 auto; border-top:1px solid var(--border); background:var(--panel); padding:10px 16px 14px}
+  .model-chip{flex:0 1 auto; min-width:0; max-width:38vw; overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; padding:4px 9px; border-radius:999px; border:1px solid var(--border);
+    background:transparent; color:var(--muted); font-size:11px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    cursor:pointer}
+  .model-chip:hover{color:var(--text); border-color:var(--accent)}
+  .model-sheet{position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center;
+    background:rgba(0,0,0,.5); padding:16px}
+  .model-sheet.hidden{display:none}
+  .ms-card{width:min(560px,100%); max-height:min(78vh,720px); display:flex; flex-direction:column;
+    background:var(--panel); border:1px solid var(--border); border-radius:14px; overflow:hidden}
+  .ms-head{display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:12px 14px; border-bottom:1px solid var(--border); font-size:13px}
+  .ms-head b{font-weight:600}
+  .ms-head button{background:none; border:0; color:var(--muted); font-size:20px; line-height:1; cursor:pointer}
+  #msSearch{margin:10px 14px; padding:9px 11px; border-radius:9px; border:1px solid var(--border);
+    background:var(--bg); color:var(--text); font:inherit; font-size:13px; outline:none}
+  #msList{overflow:auto; padding:0 8px 10px}
+  .ms-prov{padding:10px 8px 4px; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
+  .ms-row{display:block; width:100%; text-align:left; padding:9px 10px; border:0; border-radius:8px;
+    background:none; color:var(--text); font:inherit; font-size:13px; cursor:pointer;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .ms-row:hover{background:var(--bg)}
+  .ms-row.on{color:var(--accent)}
   /* a turn driven by another surface has no live frames here — this is the cue */
   #newPill, #updPill{position:absolute; left:50%; transform:translateX(-50%); bottom:96px; z-index:6;
     background:var(--accent); color:#fff; border:0; border-radius:999px;
@@ -472,6 +495,7 @@ window.onerror = function (msg, src, line, col) {
     <header class="topbar">
       <button class="icon-btn" id="navBtn" title="Sessions" aria-label="Show sessions">☰</button>
       <div id="chatTitle">Select a session</div>
+      <button id="modelBtn" class="model-chip hidden" title="Model for this session"></button>
       <div id="status"></div>
       <div class="find">
         <button class="find-btn" id="findBtn" title="Search this conversation (⌘F)" aria-label="Search in conversation">⌕</button>
@@ -523,6 +547,14 @@ window.onerror = function (msg, src, line, col) {
   </main>
 </div>
 
+<div id="modelSheet" class="model-sheet hidden">
+  <div class="ms-card">
+    <div class="ms-head"><span>Model · <b id="msAgent"></b></span><button id="msClose" title="Close">×</button></div>
+    <input id="msSearch" placeholder="Search models…" autocomplete="off" spellcheck="false">
+    <div id="msList"></div>
+  </div>
+</div>
+
 <div id="selPop" class="sel-pop hidden"><button id="selReply">↩ Reply</button></div>
 
 <script>
@@ -539,6 +571,8 @@ window.onerror = function (msg, src, line, col) {
     changeAddress: $("#changeAddress"), smNote: $("#smNote"),
     conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
     search: $("#search"), agentSel: $("#agentSel"),
+    modelBtn: $("#modelBtn"), modelSheet: $("#modelSheet"), msAgent: $("#msAgent"),
+    msSearch: $("#msSearch"), msList: $("#msList"), msClose: $("#msClose"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -1474,9 +1508,97 @@ window.onerror = function (msg, src, line, col) {
     sig = "";
     el.messages.innerHTML = "";
     el.chatTitle.textContent = "Select a session";
+    setModelChip("");
     await loadAgents();
     await loadSessions();
   });
+
+  let catalogue = null;
+
+  function setModelChip(model) {
+    if (!model || !current) { el.modelBtn.classList.add("hidden"); return; }
+    el.modelBtn.classList.remove("hidden");
+    el.modelBtn.textContent = model.split("/").pop();
+    el.modelBtn.title = "Model: " + model + " · tap to change";
+  }
+
+  async function openModelSheet() {
+    if (!current) return;
+    el.msAgent.textContent = agent === "default" ? "default" : agent;
+    el.msList.innerHTML = "<div class='ms-prov'>Loading models…</div>";
+    el.modelSheet.classList.remove("hidden");
+    el.msSearch.value = "";
+    try {
+      const r = await fetch("/api/models?agent=" + encodeURIComponent(agent));
+      const d = await r.json();
+      if (d.error) { el.msList.textContent = d.error; return; }
+      catalogue = d;
+      renderModelRows("");
+      el.msSearch.focus();
+    } catch (e) {
+      el.msList.textContent = "Could not load models: " + e.message;
+    }
+  }
+
+  function renderModelRows(q) {
+    if (!catalogue) return;
+    const rows = (catalogue.rows || []).filter((r) =>
+      !q || (r.model + " " + r.provider + " " + (r.label || "")).toLowerCase().includes(q));
+    const cur = (currentMeta && currentMeta.model) || "";
+    el.msList.innerHTML = "";
+    let prov = null;
+    rows.slice(0, 500).forEach((r) => {
+      if (r.provider !== prov) {
+        prov = r.provider;
+        const h = document.createElement("div");
+        h.className = "ms-prov";
+        h.textContent = prov || "other";
+        el.msList.appendChild(h);
+      }
+      const b = document.createElement("button");
+      b.className = "ms-row" + (r.model === cur ? " on" : "");
+      b.textContent = r.model + (r.model === cur ? "  ✓" : "");
+      b.addEventListener("click", () => chooseModel(r));
+      el.msList.appendChild(b);
+    });
+    if (!rows.length) {
+      const d = document.createElement("div");
+      d.className = "ms-prov";
+      d.textContent = "No model matches";
+      el.msList.appendChild(d);
+    }
+  }
+
+  async function chooseModel(row, confirmToken) {
+    const body = { agent: agent, session_id: current, model: row.model, provider: row.provider };
+    if (confirmToken) body.confirm = confirmToken;
+    const res = await fetch("/api/model", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const d = await res.json().catch(() => ({ error: res.statusText }));
+    if (d.needs_confirm) {
+      const why = String(d.reason || "This change needs confirmation.").slice(0, 200);
+      if (window.confirm(why + "\n\nSwitch to " + row.model + "?")) return chooseModel(row, d.confirm);
+      return;
+    }
+    if (!d.ok) {
+      el.liveHint.textContent = String(d.error || "could not switch model").slice(0, 120);
+      return;
+    }
+    if (currentMeta) currentMeta.model = row.model;
+    setModelChip(row.model);
+    el.modelSheet.classList.add("hidden");
+    el.liveHint.textContent = "Model: " + row.model;
+  }
+
+  el.modelBtn.addEventListener("click", openModelSheet);
+  el.msClose.addEventListener("click", () => el.modelSheet.classList.add("hidden"));
+  el.modelSheet.addEventListener("click", (e) => {
+    if (e.target === el.modelSheet) el.modelSheet.classList.add("hidden");
+  });
+  el.msSearch.addEventListener("input", () =>
+    renderModelRows(el.msSearch.value.trim().toLowerCase()));
 
   async function loadSessions() {
     try {
@@ -1572,6 +1694,7 @@ window.onerror = function (msg, src, line, col) {
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       currentMeta = d;
+      setModelChip(d.model || "");
       messages = d.messages || [];
       renderWindow = 80;                       // start at the tail; load earlier on demand
       renderStart = null;

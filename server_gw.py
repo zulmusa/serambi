@@ -89,6 +89,71 @@ def agent_db(agent_id: str) -> str:
 
 DEFAULT_AGENT = "default"
 
+# The model catalogue comes from Hermes' own inventory — the same payload the
+# CLI and desktop pickers use — so the list cannot drift from what the agent can
+# actually run. It costs ~1s and hits disk caches, so it is cached per agent.
+MODELS_TTL = 300
+_MODELS: dict = {}
+_MODELS_LOCK = threading.Lock()
+_MODEL_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, %(agent_dir)r)
+from hermes_cli.inventory import load_picker_context, build_models_payload
+d = build_models_payload(load_picker_context(), for_picker=True,
+                         non_blocking_catalogs=True, pricing_cache_only=True)
+rows = []
+for p in (d.get("providers") or []):
+    slug = p.get("slug") or p.get("name")
+    for m in (p.get("models") or []):
+        mid = m.get("id") if isinstance(m, dict) else m
+        if not mid:
+            continue
+        rows.append({"provider": slug, "model": mid,
+                     "label": (m.get("label") or mid) if isinstance(m, dict) else mid})
+print(json.dumps({"current": {"provider": d.get("provider"), "model": d.get("model")},
+                  "rows": rows}))
+"""
+
+
+def model_catalogue(agent: str) -> dict:
+    """Available models for an agent, in its own profile's terms."""
+    import subprocess
+    now = time.time()
+    with _MODELS_LOCK:
+        hit = _MODELS.get(agent)
+        if hit and now - hit[0] < MODELS_TTL:
+            return hit[1]
+    home = None if agent == DEFAULT_AGENT else os.path.dirname(agent_db(agent))
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    if home:
+        env["HERMES_HOME"] = home
+    try:
+        proc = subprocess.run([sys.executable, "-c", _MODEL_SCRIPT % {"agent_dir": HERMES_HOME}],
+                              env=env, capture_output=True, text=True, timeout=60)
+        line = (proc.stdout or "").strip().splitlines()
+        data = json.loads(line[-1]) if line else {}
+        if not data:
+            return {"error": (proc.stderr or "no catalogue").strip().splitlines()[-1][:200]}
+    except Exception as exc:
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    with _MODELS_LOCK:
+        _MODELS[agent] = (now, data)
+    return data
+
+
+def session_model(sid: str, agent: str | None = None) -> str | None:
+    """The model a session is recorded against, straight from its store."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{agent_db(agent)}?mode=ro", uri=True, timeout=4)
+        try:
+            row = con.execute("SELECT model FROM sessions WHERE id = ?", (sid,)).fetchone()
+            return (row[0] or None) if row else None
+        finally:
+            con.close()
+    except Exception:
+        return None
+
 
 STATE_DB = os.path.expanduser(os.environ.get("SERAMBI_STATE_DB")
                               or os.path.join(HERMES_DIR, "state.db"))
@@ -1064,6 +1129,11 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             finally:
                 fh.close()
             return
+        if path == "/api/models":
+            q = parse_qs(urlparse(self.path).query)
+            agent = (q.get("agent") or [DEFAULT_AGENT])[0]
+            self._json(model_catalogue(agent))
+            return
         if path == "/api/agents":
             import sqlite3 as _sq
             out = []
@@ -1160,6 +1230,45 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 return
             self._json(mint_pair_code())
             return
+        if path == "/api/model":
+            body = self._read_json()
+            sid = (body.get("session_id") or "").strip()
+            model = (body.get("model") or "").strip()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            provider = (body.get("provider") or "").strip() or None
+            confirm = body.get("confirm")
+            if not sid or not model:
+                self._json({"error": "session_id and model required"}, 400)
+                return
+            bridge = bridge_for(agent)
+            if not bridge.ready.wait(timeout=60):
+                self._json({"error": "no gateway for agent '%s'" % agent}, 503)
+                return
+            try:
+                # The gateway fences mutations against the revision it observes, so
+                # a concurrent turn cannot be overrun by a stale model change.
+                snap = bridge.rpc("session.resume", session_id=sid)
+                fence = dict(session_id=sid, operation="model",
+                             expected_revision=snap.get("revision"),
+                             expected_generation=snap.get("execution_generation"))
+                payload = {"model": model}
+                if provider:
+                    payload["provider"] = provider
+                if confirm:
+                    payload["confirm"] = confirm
+                res = bridge.rpc("session.mutate", request_id=uuid.uuid4().hex,
+                                 payload=payload, **fence) or {}
+            except Exception as exc:
+                self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 502)
+                return
+            if res.get("status") == "confirmation_required":
+                # The owner wants this change confirmed explicitly. Hand the token
+                # back rather than auto-accepting a cost change on their behalf.
+                self._json({"needs_confirm": True, "confirm": res.get("confirm"),
+                            "reason": res.get("reason") or res.get("message") or ""}, 200)
+                return
+            self._json({"ok": True, "model": model, "provider": provider})
+            return
         if path == "/api/open":
             body = self._read_json()
             sid = body.get("session_id")
@@ -1180,7 +1289,8 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                     self._json({"error": "no messages in that session"}, 404)
                     return
                 self._json({"session_id": sid, "messages": hist, "history": "full",
-                            "title": None, "read_only": True})
+                            "title": None, "read_only": True,
+                            "model": session_model(sid, agent)})
                 return
             try:
                 snap = BRIDGE.rpc("session.resume", session_id=sid)
@@ -1201,6 +1311,9 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                     brief["history"] = "snapshot"
             except Exception:
                 brief["history"] = "snapshot"
+            # What the session is recorded against, so the picker opens on the
+            # truth rather than on the agent's default.
+            brief.setdefault("model", session_model(sid))
             self._json(brief)
             return
         if path == "/api/history":
