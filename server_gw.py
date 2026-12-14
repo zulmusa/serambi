@@ -57,8 +57,21 @@ DATA_DIR = _data_dir()
 
 # Where the Hermes install keeps its state. Overridable for a non-standard
 # install; the gateway client is imported from the venv that runs this file.
-HERMES_DIR = os.path.expanduser(os.environ.get("HERMES_HOME")
-                                or os.path.join(HOME, ".hermes"))
+def _default_hermes_dir() -> str:
+    """Where Hermes keeps its state on this OS.
+
+    Hermes installs to ``~/.hermes`` on macOS and Linux, but to
+    ``%LOCALAPPDATA%\\hermes`` on native Windows. Guessing the Unix path there
+    finds no state.db and no profiles, which looks like an empty panel rather
+    than a wrong path.
+    """
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local")
+        return os.path.join(base, "hermes")
+    return os.path.join(HOME, ".hermes")
+
+
+HERMES_DIR = os.path.expanduser(os.environ.get("HERMES_HOME") or _default_hermes_dir())
 HERMES_HOME = os.path.join(HERMES_DIR, "hermes-agent")
 # --- agents ---------------------------------------------------------------
 # One Hermes install can host several agents: the default profile, plus one per

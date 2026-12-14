@@ -15,14 +15,34 @@
 set -u
 
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CONFIG="${SERAMBI_CONFIG:-$SELF/config.env}"
+# Config lives with the install's data, not with the checkout: a rehearsal or a
+# second instance in the same checkout used to rewrite the repo's config.env and
+# silently repoint this launcher at the other port.
+_SERAMBI_DEFAULT_HOME="${SERAMBI_HOME:-$HOME/.serambi}"
+if [ -n "${SERAMBI_CONFIG:-}" ]; then
+  CONFIG="$SERAMBI_CONFIG"
+elif [ -f "$_SERAMBI_DEFAULT_HOME/config.env" ]; then
+  CONFIG="$_SERAMBI_DEFAULT_HOME/config.env"
+elif [ -f "$SELF/config.env" ]; then
+  CONFIG="$SELF/config.env"        # legacy location, still honoured
+else
+  CONFIG=""
+fi
 # shellcheck disable=SC1090
-[ -f "$CONFIG" ] && . "$CONFIG"
+[ -n "$CONFIG" ] && [ -f "$CONFIG" ] && . "$CONFIG"
 
 SERAMBI_HOME="${SERAMBI_HOME:-$HOME/.serambi}"
 SERAMBI_PORT="${SERAMBI_PORT:-8791}"
 SERAMBI_HOST="${SERAMBI_HOST:-127.0.0.1}"
 SERAMBI_IDLE_EXIT_S="${SERAMBI_IDLE_EXIT_S:-0}"
+
+# Hermes' client is imported from its own checkout (HERMES_HOME/hermes-agent), the
+# same way server_gw.py does it. Probing without that path reports a false
+# negative on a working install.
+_HERMES_ROOT="${HERMES_HOME:-${HOME}/.hermes}"
+can_import() {
+  env -u PYTHONPATH "$1" -c "import sys; sys.path.insert(0, '$_HERMES_ROOT/hermes-agent'); import websockets, hermes_cli.gateway_client" 2>/dev/null
+}
 
 mkdir -p "$SERAMBI_HOME" 2>/dev/null
 MODE_FILE="$SERAMBI_HOME/mode"
@@ -51,7 +71,7 @@ check_hermes() {
 Serambi drives Hermes Agent, so Hermes must be installed first.
 Looked for: \$HOME/.hermes/installs/*/environments/*/venv/bin/python
 Set SERAMBI_VENV_PY in $CONFIG if yours lives elsewhere."
-  env -u PYTHONPATH "$py" -c "import hermes_cli.gateway_client" 2>/dev/null || die \
+  can_import "$py" || die \
 "The venv at
   $py
 cannot import hermes_cli.gateway_client. Point SERAMBI_VENV_PY at the python that
@@ -87,8 +107,26 @@ print(n) if n and d.get("BackendState")=="Running" else sys.exit(1)' 2>/dev/null
 
 # ---------------------------------------------------------------- server ops
 alive()      { curl -s --max-time 1 -o /dev/null "$LOCAL_URL""api/health" 2>/dev/null; }
-bound_all()  { lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN 2>/dev/null | grep -q "[*]:$SERAMBI_PORT"; }
-server_pid() { lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+# Port lookup without assuming lsof: minimal Linux images often ship only ss or
+# fuser, and macOS ships no ss at all. Ordered by what is usually present.
+bound_all() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN 2>/dev/null | grep -q "[*]:$SERAMBI_PORT"
+  elif command -v ss >/dev/null 2>&1; then
+    ss -ltn "sport = :$SERAMBI_PORT" 2>/dev/null | grep -qE "(0\.0\.0\.0|\*|\[::\]):$SERAMBI_PORT"
+  else
+    return 1
+  fi
+}
+server_pid() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$SERAMBI_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1
+  elif command -v ss >/dev/null 2>&1; then
+    ss -ltnp "sport = :$SERAMBI_PORT" 2>/dev/null | grep -oE "pid=[0-9]+" | head -1 | cut -d= -f2
+  elif command -v fuser >/dev/null 2>&1; then
+    fuser -n tcp "$SERAMBI_PORT" 2>/dev/null | tr -s " " "\n" | head -1
+  fi
+}
 
 stop_srv() {
   local p
@@ -142,7 +180,7 @@ if [ "$DOCTOR" = "1" ]; then
   say "  data dir     : $SERAMBI_HOME"
   say "  config       : $CONFIG $([ -f "$CONFIG" ] && echo '(found)' || echo '(missing — run scripts/install.sh)')"
   py=$(venv_py) && say "  hermes venv  : $py" || say "  hermes venv  : NOT FOUND"
-  if [ -n "${py:-}" ] && env -u PYTHONPATH "$py" -c "import hermes_cli.gateway_client" 2>/dev/null; then
+  if [ -n "${py:-}" ] && can_import "$py"; then
     say "  gateway client: importable"
   else
     say "  gateway client: NOT importable"
@@ -225,9 +263,11 @@ if [ "$MODE" = "lan" ]; then
 fi
 
 # Prefer the desktop app when one is installed; otherwise a browser tab.
-if [ -d "/Applications/Serambi.app" ]; then
+if [ -d "/Applications/Serambi.app" ] && command -v open >/dev/null 2>&1; then
   open -a "Serambi"
-elif command -v open >/dev/null 2>&1; then
+elif command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$LOCAL_URL" >/dev/null 2>&1 &
+elif [ "$(uname -s 2>/dev/null)" = "Darwin" ] && command -v open >/dev/null 2>&1; then
   open "$LOCAL_URL"
 else
   say "Open $LOCAL_URL"

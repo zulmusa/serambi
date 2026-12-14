@@ -1,0 +1,24 @@
+[Unit]
+Description=Serambi panel — a sidecar for Hermes Agent
+Documentation=__APP_DIR__/README.md
+# The panel only needs loopback to be up; it does not care about the network
+# being routable, so failing to start because DNS is slow would be wrong.
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=__APP_DIR__
+Environment=SERAMBI_HOME=__DATA_DIR__
+Environment=SERAMBI_HOST=__HOST__
+Environment=SERAMBI_PORT=__PORT__
+Environment=SERAMBI_IDLE_EXIT_S=__IDLE__
+ExecStart=__VENV__ __APP_DIR__/server_gw.py
+Restart=always
+RestartSec=3
+# A panel that dies quietly is worse than one that restarts loudly.
+StandardOutput=append:__DATA_DIR__/panel.out.log
+StandardError=append:__DATA_DIR__/panel.err.log
+
+[Install]
+WantedBy=default.target

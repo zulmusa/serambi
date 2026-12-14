@@ -11,7 +11,7 @@
 set -eu
 
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-LA="$HOME/Library/LaunchAgents"
+LA="${SERAMBI_LA_DIR:-$HOME/Library/LaunchAgents}"   # overridable for rehearsals
 
 PORT=8791
 HOST=127.0.0.1
@@ -124,7 +124,8 @@ chmod 700 "$DATA" 2>/dev/null || true
 # ---------------------------------------------------------------- 3. config
 say ""
 say "[3/5] Writing config.env"
-CFG="${SERAMBI_CONFIG:-$SELF/config.env}"
+mkdir -p "$DATA"
+CFG="${SERAMBI_CONFIG:-$DATA/config.env}"
 mkdir -p "$(dirname "$CFG")"
 {
   printf '# Written by scripts/install.sh on %s\n' "$(date '+%Y-%m-%d %H:%M')"
@@ -134,6 +135,7 @@ mkdir -p "$(dirname "$CFG")"
   printf 'SERAMBI_HOST=%s\n' "$HOST"
   printf 'SERAMBI_IDLE_EXIT_S=0\n'
   printf 'SERAMBI_VENV_PY=%s\n' "$VENV"
+  printf 'SERAMBI_LABEL=%s\n' "$PREFIX"
   [ -n "${SERAMBI_STATE_DB:-}" ] && printf 'SERAMBI_STATE_DB=%s\n' "$SERAMBI_STATE_DB"
 } >"$CFG"
 chmod 600 "$CFG"
@@ -153,7 +155,7 @@ fi
 
 # ---------------------------------------------------------------- 4. agents
 say ""
-say "[4/5] Launch agents"
+say "[4/5] Service"
 render() { # render <template> <destination> [extra sed args...]
   local tmpl="$1" dest="$2"; shift 2
   sed -e "s|__LABEL__|$PREFIX|g" \
@@ -167,62 +169,114 @@ render() { # render <template> <destination> [extra sed args...]
   chmod 644 "$dest"
 }
 
-render "$SELF/templates/panel.plist.tmpl" "$LA/$PREFIX.panel.plist"
-say "  ✓ $PREFIX.panel.plist"
+# --------------------------------------------------------------- service
+# Three platforms, one behaviour: the panel must come back after a reboot.
+# macOS supervises it with launchd, Linux with a systemd user unit. Anything
+# else gets told how to run it by hand rather than pretending to support it.
+OS=${SERAMBI_OS:-$(uname -s 2>/dev/null || echo unknown)}
+DRY=${SERAMBI_DRY_RUN:-0}
+run() { if [ "$DRY" = "1" ]; then say "  [dry-run] $*"; else "$@"; fi; }
 
-# Without this the Mac idles off the network and the panel becomes unreachable
-# from every other device, which is the one thing a sidecar must never do.
-if [ "${SERAMBI_KEEP_AWAKE:-1}" = "1" ]; then
-  render "$SELF/templates/awake.plist.tmpl" "$LA/$PREFIX.awake.plist"
-  say "  ✓ $PREFIX.awake.plist (keeps the Mac awake so the panel stays reachable)"
-fi
+case "$OS" in
+Darwin)
+  render "$SELF/templates/panel.plist.tmpl" "$LA/$PREFIX.panel.plist"
+  say "  ✓ $PREFIX.panel.plist"
 
-TS_BIN=$(command -v tailscaled 2>/dev/null || true)
-TSCLI=$(command -v tailscale 2>/dev/null || true)
-[ -z "$TS_BIN" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscaled ] && \
-  TS_BIN=/opt/homebrew/opt/tailscale/bin/tailscaled
-[ -z "$TSCLI" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscale ] && \
-  TSCLI=/opt/homebrew/opt/tailscale/bin/tailscale
-
-if [ -z "$TUNNEL" ]; then
-  if [ -n "$TS_BIN" ]; then TUNNEL=$(ask "  Publish over Tailscale (remote access)?" "y"); else TUNNEL=0; fi
-  case "$TUNNEL" in y|Y|yes) TUNNEL=1 ;; *) TUNNEL=0 ;; esac
-fi
-
-TS_STATE="$DATA/tailscale"
-TS_SOCK="$TS_STATE/tailscaled.sock"
-if [ "$TUNNEL" = "1" ]; then
-  if [ -z "$TS_BIN" ]; then
-    say "  ! tailscaled not installed. Install it first:"
-    say "      brew install tailscale        (macOS)"
-    TUNNEL=0
-  else
-    mkdir -p "$TS_STATE"
-    render "$SELF/templates/tunnel.plist.tmpl" "$LA/$PREFIX.tunnel.plist" \
-      -e "s|__TAILSCALED__|$TS_BIN|g" \
-      -e "s|__TS_STATE__|$TS_STATE|g" \
-      -e "s|__TS_SOCK__|$TS_SOCK|g"
-    render "$SELF/templates/health.plist.tmpl" "$LA/$PREFIX.health.plist" \
-      -e "s|__TAILSCALE__|$TSCLI|g" \
-      -e "s|__TAILSCALED__|$TS_BIN|g" \
-      -e "s|__TS_STATE__|$TS_STATE|g" \
-      -e "s|__TS_SOCK__|$TS_SOCK|g" \
-      -e "s|__HEALTH_PY__|/usr/bin/python3|g"
-    printf 'SERAMBI_TS_SOCK=%s\nSERAMBI_TS_BIN=%s\nSERAMBI_TS_LABEL=%s.tunnel\n' \
-      "$TS_SOCK" "$TSCLI" "$PREFIX" >>"$CFG"
-    say "  ✓ $PREFIX.tunnel.plist"
-    say "  ✓ $PREFIX.health.plist"
+  # Without this the Mac idles off the network and the panel becomes unreachable
+  # from every other device, which is the one thing a sidecar must never do.
+  if [ "${SERAMBI_KEEP_AWAKE:-1}" = "1" ]; then
+    render "$SELF/templates/awake.plist.tmpl" "$LA/$PREFIX.awake.plist"
+    say "  ✓ $PREFIX.awake.plist (keeps the Mac awake so the panel stays reachable)"
   fi
-fi
 
-if [ "$LAUNCHD" = "1" ]; then
-  for f in "$LA/$PREFIX".*.plist; do
-    [ -f "$f" ] || continue
-    launchctl unload "$f" 2>/dev/null || true
-    launchctl load -w "$f" 2>/dev/null || say "  ! could not load $(basename "$f")"
-  done
-  say "  ✓ loaded with launchd"
-fi
+  TS_BIN=$(command -v tailscaled 2>/dev/null || true)
+  TSCLI=$(command -v tailscale 2>/dev/null || true)
+  [ -z "$TS_BIN" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscaled ] && \
+    TS_BIN=/opt/homebrew/opt/tailscale/bin/tailscaled
+  [ -z "$TSCLI" ] && [ -x /opt/homebrew/opt/tailscale/bin/tailscale ] && \
+    TSCLI=/opt/homebrew/opt/tailscale/bin/tailscale
+
+  if [ -z "$TUNNEL" ]; then
+    if [ -n "$TS_BIN" ]; then TUNNEL=$(ask "  Publish over Tailscale (remote access)?" "y"); else TUNNEL=0; fi
+    case "$TUNNEL" in y|Y|yes) TUNNEL=1 ;; *) TUNNEL=0 ;; esac
+  fi
+
+  TS_STATE="$DATA/tailscale"
+  TS_SOCK="$TS_STATE/tailscaled.sock"
+  if [ "$TUNNEL" = "1" ]; then
+    if [ -z "$TS_BIN" ]; then
+      say "  ! tailscaled not installed. Install it first:"
+      say "      brew install tailscale        (macOS)"
+      TUNNEL=0
+    else
+      mkdir -p "$TS_STATE"
+      render "$SELF/templates/tunnel.plist.tmpl" "$LA/$PREFIX.tunnel.plist" \
+        -e "s|__TAILSCALED__|$TS_BIN|g" \
+        -e "s|__TS_STATE__|$TS_STATE|g" \
+        -e "s|__TS_SOCK__|$TS_SOCK|g"
+      render "$SELF/templates/health.plist.tmpl" "$LA/$PREFIX.health.plist" \
+        -e "s|__TAILSCALE__|$TSCLI|g" \
+        -e "s|__TAILSCALED__|$TS_BIN|g" \
+        -e "s|__TS_STATE__|$TS_STATE|g" \
+        -e "s|__TS_SOCK__|$TS_SOCK|g" \
+        -e "s|__HEALTH_PY__|/usr/bin/python3|g"
+      printf 'SERAMBI_TS_SOCK=%s\nSERAMBI_TS_BIN=%s\nSERAMBI_TS_LABEL=%s.tunnel\n' \
+        "$TS_SOCK" "$TSCLI" "$PREFIX" >>"$CFG"
+      say "  ✓ $PREFIX.tunnel.plist"
+      say "  ✓ $PREFIX.health.plist"
+    fi
+  fi
+
+  if [ "$LAUNCHD" = "1" ]; then
+    for f in "$LA/$PREFIX".*.plist; do
+      [ -f "$f" ] || continue
+      run launchctl unload "$f" 2>/dev/null || true
+      run launchctl load -w "$f" 2>/dev/null || say "  ! could not load $(basename "$f")"
+    done
+    say "  ✓ loaded with launchd"
+  fi
+  ;;
+
+Linux)
+  # A user unit, not a system one: the panel must run as the same user that owns
+  # the Hermes state, and a system unit would either need root or the wrong HOME.
+  # SERAMBI_UNIT_DIR exists so a rehearsal can write somewhere harmless.
+  UNIT_DIR="${SERAMBI_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+  mkdir -p "$UNIT_DIR"
+  render "$SELF/templates/panel.service.tmpl" "$UNIT_DIR/$PREFIX.panel.service"
+  say "  ✓ $UNIT_DIR/$PREFIX.panel.service"
+
+  if ! command -v systemctl >/dev/null 2>&1; then
+    say "  ! no systemctl on this machine (container or non-systemd init)."
+    say "    Run it by hand:  $VENV $SELF/server_gw.py"
+    STARTED=0
+  elif [ "$LAUNCHD" = "1" ]; then
+    run systemctl --user daemon-reload || say "  ! daemon-reload failed"
+    run systemctl --user enable --now "$PREFIX.panel.service" \
+      || say "  ! could not start the unit — see: journalctl --user -u $PREFIX.panel"
+    say "  ✓ enabled with systemd (user)"
+    # Without lingering, a user service stops the moment you log out of SSH —
+    # exactly when a headless box needs it most.
+    if command -v loginctl >/dev/null 2>&1; then
+      if ! loginctl show-user "$(id -un)" 2>/dev/null | grep -q "Linger=yes"; then
+        say "  · keeping the panel alive after logout needs: loginctl enable-linger $(id -un)"
+      fi
+    fi
+    STARTED=1
+  fi
+
+  say "  · remote access on Linux uses the system tailscale, not a private one:"
+  say "      tailscale serve --bg --http=80 http://127.0.0.1:$PORT"
+  ;;
+
+*)
+  say "  ! Unsupported platform: $OS"
+  say "    The panel itself is plain Python and will run here:"
+  say "      SERAMBI_HOME=$DATA SERAMBI_PORT=$PORT $VENV $SELF/server_gw.py"
+  say "    Nothing is installed to keep it running — use your own supervisor."
+  STARTED=0
+  ;;
+esac
 
 # ---------------------------------------------------------------- 5. tunnel
 if [ "$TUNNEL" = "1" ]; then
