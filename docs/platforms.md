@@ -22,16 +22,21 @@ Honest status, per platform:
   run: the systemd unit hardcoded four env vars (so `config.env` edits never
   reached the service), and the launcher assumed `curl` — a fresh Debian has
   none, which made `--status` report "not running" on a healthy install.
-- **Windows** — implemented. It has been run **once**, on Windows 11 Pro ARM
-  (build 26200), on a machine without Hermes: environment, PowerShell, and
-  Scheduled-Task create/delete all passed; the panel and installer legs could not
-  be reached because that box had no real Python. Two real bugs came out of that
-  single run (the Microsoft Store `python` shim, and a cp1252 parsing break from a
-  non-ASCII `.ps1`), both fixed.
+- **Windows** — **the panel is tested** on Windows 11 Pro ARM (build 26300),
+  Python 3.12.10: it spawned, served `/api/health` (200), the UI (contains the
+  marker), `/api/pair` (minted a code) and `/api/agents`, and shut down cleanly;
+  `schtasks` create + delete passed. **Not yet exercised on Windows:**
+  `install.ps1` end to end and the gateway attach — both need Hermes installed in
+  that machine, which the test box did not have.
 
-So: Windows is "implemented and partially exercised", not "supported". If you run
-it, an issue with the exact command and output is worth more than a report saying
-"doesn't work" — the two bugs above were found from one pasted transcript.
+That Windows run came from `scripts/windows-selftest.ps1` and found three real
+bugs before it passed: the Microsoft Store `python` shim being mistaken for an
+interpreter, a cp1252 parse break from a non-ASCII `.ps1`, and a selftest that
+spawned an interpreter it had already rejected.
+
+If you run it, an issue with the exact command and output is worth more than a
+report saying "doesn't work" — every bug above was found from one pasted
+transcript.
 
 ---
 
