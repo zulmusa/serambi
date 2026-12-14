@@ -96,22 +96,36 @@ desk — on a tablet beside the bed, a phone in the kitchen, a laptop on the roa
 
 ---
 
-### How is this different from `hermes dashboard`?
+### How is this different from Hermes' own Web UI?
 
-Hermes ships its own **Web Dashboard** (`hermes dashboard`) — a machine-level
-management surface for config, API keys, skills, MCP, cron, profiles and sessions,
-with a Chat tab that embeds the real TUI in the browser. It is the better tool
-for *managing* an agent. (The docs currently label that page *(Deprecated)*, but it
-still exists and still does all of that.)
+Upstream has two things in this space.
 
-Serambi is deliberately narrower: a phone-and-tablet client. No config editor, no
-cron UI, no profile management. What it adds is the view from the sofa — an
-Android app and a macOS app with their own icons, a transcript laid out for
-portrait screens, reply-to-a-specific-message, and approval cards you can answer
-from the device in your hand.
+**`hermes dashboard`** is the older, machine-level management surface: config, API
+keys, skills, MCP, cron, profiles, sessions, and a Chat tab that embeds the real
+TUI in xterm.js. It is marked *Deprecated* in the docs and the CLI says so too.
 
-If you want to administer the agent from a browser, use `hermes dashboard`. If you
-want to read and answer it from the sofa, that is what this is for.
+**`hermes webapp`** is the current one: the gateway serves the Hermes Desktop
+workspace in a browser. It needs `webapp.enabled: true` and a one-use sign-in link
+from `hermes webapp`, and that link is single-use and short-lived.
+
+I opened the Webapp at 430x900 to check, and it is genuinely responsive: it renders
+the Desktop workspace on a phone, with the Chats/Agents/Connections/Routines
+sidebar, an agent switcher, a model picker and an effort control. If you want the
+full workspace on a phone, **use the Webapp** — it does far more than this.
+
+Serambi is the narrower thing, and deliberately so:
+
+- **native shells** — an Android APK and a macOS app with their own icons and no
+  browser chrome, so the phone doesn't need to run a sign-in flow or a browser tab
+- **the transcript** — straight from `state.db`, laid out for a phone, including
+  tables, with reply to a specific message
+- **approvals from your pocket** — answer the card blocking a shell command from
+  the device in your hand
+- **one Python file** — no build step, no sign-in link; a paired token, loopback
+  by default, LAN or Tailscale when you ask
+
+If you're going to administer the agent from a browser, `hermes webapp` is the
+better tool. This is for reading and answering it from the sofa.
 
 ## Remote access: what the tunnel sees
 
