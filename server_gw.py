@@ -141,6 +141,65 @@ def model_catalogue(agent: str) -> dict:
     return data
 
 
+# Session-level thinking levels, the same tuple Hermes validates against.
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+
+
+def _config_path(agent: str) -> str:
+    home = HERMES_DIR if agent == DEFAULT_AGENT else os.path.dirname(agent_db(agent))
+    return os.path.join(home, "config.yaml")
+
+
+def agent_defaults(agent: str) -> dict:
+    """The agent's default model, read from its own config (model.default)."""
+    try:
+        from ruamel.yaml import YAML
+        with open(_config_path(agent)) as fh:
+            doc = YAML().load(fh) or {}
+        model = doc.get("model") or {}
+        return {"model": model.get("default"), "provider": model.get("provider")}
+    except Exception as exc:
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def set_agent_default(agent: str, model: str, provider: str | None) -> dict:
+    """Change an agent's default model for NEW sessions.
+
+    Round-tripped through ruamel so the file keeps its comments — this is a
+    hand-maintained config, not a JSON blob to be flattened. A copy is kept
+    beside it because a bad write here would cost the user their settings.
+    """
+    import shutil
+    from ruamel.yaml import YAML
+    path = _config_path(agent)
+    yaml = YAML()
+    try:
+        with open(path) as fh:
+            doc = yaml.load(fh) or {}
+    except Exception as exc:
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    node = doc.get("model")
+    if not isinstance(node, dict):
+        doc["model"] = {}
+        node = doc["model"]
+    node["default"] = model
+    if provider:
+        node["provider"] = provider
+    tmp = path + ".serambi.tmp"
+    try:
+        shutil.copy2(path, path + ".serambi.bak")
+        with open(tmp, "w") as fh:
+            yaml.dump(doc, fh)
+        os.replace(tmp, path)
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"ok": True, "model": model, "provider": provider}
+
+
 def session_model(sid: str, agent: str | None = None) -> str | None:
     """The model a session is recorded against, straight from its store."""
     import sqlite3
@@ -1132,7 +1191,10 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
         if path == "/api/models":
             q = parse_qs(urlparse(self.path).query)
             agent = (q.get("agent") or [DEFAULT_AGENT])[0]
-            self._json(model_catalogue(agent))
+            data = dict(model_catalogue(agent))
+            data["default"] = agent_defaults(agent)
+            data["efforts"] = list(EFFORTS)
+            self._json(data)
             return
         if path == "/api/agents":
             import sqlite3 as _sq
@@ -1230,6 +1292,41 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 return
             self._json(mint_pair_code())
             return
+        if path == "/api/default_model":
+            body = self._read_json()
+            model = (body.get("model") or "").strip()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            provider = (body.get("provider") or "").strip() or None
+            if not model:
+                self._json({"error": "model required"}, 400)
+                return
+            res = set_agent_default(agent, model, provider)
+            self._json(res, 200 if res.get("ok") else 500)
+            return
+        if path == "/api/reasoning":
+            body = self._read_json()
+            sid = (body.get("session_id") or "").strip()
+            effort = (body.get("effort") or "").strip().lower()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            if not sid or effort not in EFFORTS:
+                self._json({"error": "session_id and a valid effort required"}, 400)
+                return
+            bridge = bridge_for(agent)
+            if not bridge.ready.wait(timeout=60):
+                self._json({"error": "no gateway for agent '%s'" % agent}, 503)
+                return
+            try:
+                # A policy mutation: the owner refuses it without the generation.
+                snap = bridge.rpc("session.resume", session_id=sid)
+                bridge.rpc("session.mutate", session_id=sid, request_id=uuid.uuid4().hex,
+                           expected_revision=snap.get("revision"),
+                           expected_generation=snap.get("execution_generation"),
+                           operation="reasoning", payload={"effort": effort})
+            except Exception as exc:
+                self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 502)
+                return
+            self._json({"ok": True, "effort": effort})
+            return
         if path == "/api/model":
             body = self._read_json()
             sid = (body.get("session_id") or "").strip()
@@ -1314,6 +1411,8 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             # What the session is recorded against, so the picker opens on the
             # truth rather than on the agent's default.
             brief.setdefault("model", session_model(sid))
+            _info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+            brief["reasoning"] = _info.get("reasoning_effort")
             self._json(brief)
             return
         if path == "/api/history":

@@ -382,6 +382,16 @@
   #msSearch{margin:10px 14px; padding:9px 11px; border-radius:9px; border:1px solid var(--border);
     background:var(--bg); color:var(--text); font:inherit; font-size:13px; outline:none}
   #msList{overflow:auto; padding:0 8px 10px}
+  .ms-efforts{display:flex; flex-wrap:wrap; gap:6px; padding:10px 14px 2px}
+  .ms-efforts .lab{width:100%; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
+  .eff{font:inherit; font-size:11.5px; padding:4px 10px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--border); background:transparent; color:var(--muted)}
+  .eff:hover{color:var(--text); border-color:var(--accent)}
+  .eff.on{color:var(--accent); border-color:var(--accent)}
+  .ms-foot{padding:10px 14px 12px; border-top:1px solid var(--border); display:flex; gap:8px; justify-content:flex-end}
+  .ms-foot button{font:inherit; font-size:12px; padding:7px 12px; border-radius:9px; cursor:pointer;
+    border:1px solid var(--border); background:var(--bg); color:var(--text)}
+  .ms-foot button:hover{border-color:var(--accent); color:var(--accent)}
   .ms-prov{padding:10px 8px 4px; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
   .ms-row{display:block; width:100%; text-align:left; padding:9px 10px; border:0; border-radius:8px;
     background:none; color:var(--text); font:inherit; font-size:13px; cursor:pointer;
@@ -550,8 +560,10 @@ window.onerror = function (msg, src, line, col) {
 <div id="modelSheet" class="model-sheet hidden">
   <div class="ms-card">
     <div class="ms-head"><span>Model · <b id="msAgent"></b></span><button id="msClose" title="Close">×</button></div>
+    <div class="ms-efforts" id="msEfforts"></div>
     <input id="msSearch" placeholder="Search models…" autocomplete="off" spellcheck="false">
     <div id="msList"></div>
+    <div class="ms-foot"><button id="msDefault" title="New sessions on this agent start here">Use as agent default</button></div>
   </div>
 </div>
 
@@ -573,6 +585,7 @@ window.onerror = function (msg, src, line, col) {
     search: $("#search"), agentSel: $("#agentSel"),
     modelBtn: $("#modelBtn"), modelSheet: $("#modelSheet"), msAgent: $("#msAgent"),
     msSearch: $("#msSearch"), msList: $("#msList"), msClose: $("#msClose"),
+    msEfforts: $("#msEfforts"), msDefault: $("#msDefault"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -1519,7 +1532,8 @@ window.onerror = function (msg, src, line, col) {
     if (!model || !current) { el.modelBtn.classList.add("hidden"); return; }
     el.modelBtn.classList.remove("hidden");
     el.modelBtn.textContent = model.split("/").pop();
-    el.modelBtn.title = "Model: " + model + " · tap to change";
+    const lvl = (currentMeta && currentMeta.reasoning) || "";
+    el.modelBtn.title = "Model: " + model + (lvl ? " · thinking " + lvl : "") + " · tap to change";
   }
 
   async function openModelSheet() {
@@ -1533,11 +1547,57 @@ window.onerror = function (msg, src, line, col) {
       const d = await r.json();
       if (d.error) { el.msList.textContent = d.error; return; }
       catalogue = d;
+      renderEfforts();
       renderModelRows("");
       el.msSearch.focus();
     } catch (e) {
       el.msList.textContent = "Could not load models: " + e.message;
     }
+  }
+
+  function renderEfforts() {
+    el.msEfforts.innerHTML = "";
+    const lab = document.createElement("div");
+    lab.className = "lab";
+    lab.textContent = "Thinking level";
+    el.msEfforts.appendChild(lab);
+    const cur = (currentMeta && currentMeta.reasoning) || "";
+    (catalogue.efforts || []).forEach((e) => {
+      const b = document.createElement("button");
+      b.className = "eff" + (e === cur ? " on" : "");
+      b.textContent = e;
+      b.addEventListener("click", () => setEffort(e));
+      el.msEfforts.appendChild(b);
+    });
+  }
+
+  async function setEffort(effort) {
+    const res = await fetch("/api/reasoning", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: agent, session_id: current, effort: effort }),
+    });
+    const d = await res.json().catch(() => ({ error: res.statusText }));
+    if (!d.ok) {
+      el.liveHint.textContent = String(d.error || "could not set thinking level").slice(0, 120);
+      return;
+    }
+    if (currentMeta) currentMeta.reasoning = effort;
+    renderEfforts();
+    el.liveHint.textContent = "Thinking level: " + effort;
+  }
+
+  async function setAgentDefault() {
+    const model = (currentMeta && currentMeta.model) || (catalogue.default || {}).model;
+    if (!model) return;
+    const row = ((catalogue.rows || []).find((r) => r.model === model)) || {};
+    const res = await fetch("/api/default_model", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: agent, model: model, provider: row.provider }),
+    });
+    const d = await res.json().catch(() => ({ error: res.statusText }));
+    el.liveHint.textContent = d.ok
+      ? "Default for " + (agent === "default" ? "default" : agent) + " is now " + model
+      : String(d.error || "could not set default").slice(0, 120);
   }
 
   function renderModelRows(q) {
@@ -1593,6 +1653,7 @@ window.onerror = function (msg, src, line, col) {
   }
 
   el.modelBtn.addEventListener("click", openModelSheet);
+  el.msDefault.addEventListener("click", setAgentDefault);
   el.msClose.addEventListener("click", () => el.modelSheet.classList.add("hidden"));
   el.modelSheet.addEventListener("click", (e) => {
     if (e.target === el.modelSheet) el.modelSheet.classList.add("hidden");
