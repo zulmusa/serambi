@@ -69,6 +69,10 @@ Say "  Hermes: $HermesDir"
 # difference between "found a python" and "found a python that can work".
 function Test-Python([string]$exe) {
   if (-not $exe -or -not (Test-Path $exe)) { return $false }
+  # Windows' App execution alias: python.exe under WindowsApps is a shim that
+  # tells you to install Python from the Store. It is not an interpreter, and
+  # choosing it makes the panel die with a Store popup instead of a real error.
+  if ($exe -like '*\WindowsApps\*') { return $false }
   $probe = @"
 import sys
 sys.path.insert(0, r'$HermesAgent')
@@ -101,11 +105,20 @@ foreach ($c in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
 }
 if (-not $Python) {
   Fail @"
-  No python on this machine can import hermes_cli.gateway_client and websockets.
+  No usable python found.
 
-  Install Hermes first (it brings its own environment), or point Serambi at a
-  python that can:
-     .\scripts\install.ps1 -PyExe "C:\path\to\python.exe"
+  Two things to know on Windows:
+
+  1. A bare `python` on PATH is usually the Microsoft Store *shim*, not Python.
+     It prints "Python was not found; run without arguments to install from the
+     Microsoft Store" and nothing else. Serambi ignores it on purpose.
+  2. Hermes Agent ships its own python, which is what Serambi wants. Install
+     Hermes first, then re-run this script:
+        https://github.com/NousResearch/hermes-agent
+
+  Or point Serambi at an interpreter that can import websockets and
+  hermes_cli.gateway_client:
+     .\scripts\install.ps1 -PyExe "C:\Python312\python.exe"
 "@
 }
 Say "  python: $Python"

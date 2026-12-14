@@ -69,10 +69,29 @@ foreach ($n in 'python', 'python3') {
   if ($c) { $candidates += $c.Source }
 }
 $candidates = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
-if (-not $candidates) {
-  Record FAIL "python" "none found on PATH (py, python, python3)"
+
+# Windows ships an "App execution alias": a python.exe under WindowsApps that is
+# not Python at all, just a shim that tells you to install it from the Store.
+# Treating that as an interpreter makes every later check fail at exec instead of
+# naming the real problem.
+function Test-RealPython([string]$exe) {
+  if (-not $exe) { return $false }
+  if ($exe -like '*\WindowsApps\*') { return $false }
+  try {
+    $probe = & $exe -c "print('PYOK')" 2>$null
+    return ($probe -match 'PYOK')
+  } catch { return $false }
+}
+
+$real = @($candidates | Where-Object { Test-RealPython $_ })
+$shimPaths = @($candidates | Where-Object { $_ -like '*\WindowsApps\*' })
+if ($shimPaths.Count -gt 0) {
+  Record SKIP "python" ("ignored the Microsoft Store shim: " + ($shimPaths -join ', '))
+}
+if ($real.Count -eq 0) {
+  Record FAIL "python" "no real python on PATH — install Hermes (it ships one) or Python 3.12+"
 } else {
-  foreach ($c in $candidates) {
+  foreach ($c in $real) {
     try {
       $v = & $c -c "import sys;print('%d.%d.%d' % sys.version_info[:3])" 2>$null
       $ws = & $c -c "import websockets;print(websockets.__version__)" 2>$null
@@ -81,17 +100,19 @@ if (-not $candidates) {
     } catch { Record FAIL "python" "$c - $($_.Exception.Message)" }
   }
   $Python = $null
-  foreach ($c in $candidates) {
+  foreach ($c in $real) {
     $ok = (& $c -c "import websockets;print('ok')" 2>$null)
     if ($ok -match 'ok') { $Python = $c; break }
   }
-  if (-not $Python) { $Python = $candidates[0] }
+  if (-not $Python) {
+    Record FAIL "websockets" "a python exists but cannot import websockets — install Hermes for a ready environment"
+  }
 }
 
 Head "panel (viewer mode, temporary data dir)"
 $panelUp = $false
 if (-not $Python) {
-  Record FAIL "panel" "no python to run it with"
+  Record FAIL "panel" "not attempted: no usable python (see above)"
 } else {
   $env:SERAMBI_HOME = $Work
   $env:SERAMBI_HOST = '127.0.0.1'

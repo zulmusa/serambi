@@ -139,6 +139,16 @@ Then:
 .\bin\serambi.ps1 --stop
 ```
 
+**Windows has no Python by default, and `python` lies.** A fresh Windows ships an
+"App execution alias" at `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe` which
+is not an interpreter — run it and it says *"Python was not found; run without
+arguments to install from the Microsoft Store"*. Serambi rejects that path by
+name, so you get "no usable python" instead of a panel that dies at startup.
+
+Install **Hermes first**: it brings its own python and Serambi uses it. If you
+would rather supply one, `winget install Python.Python.3.12` and pass it with
+`-PyExe`.
+
 Notes and limits:
 
 - Serambi looks for Hermes under `%LOCALAPPDATA%\hermes`. A non-standard install
