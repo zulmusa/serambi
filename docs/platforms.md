@@ -10,12 +10,22 @@ and *kept running* — that is what this page covers.
 | **Linux** | yes | `scripts/install.sh` | **systemd user unit** | system `tailscale serve` |
 | **Windows** (native) | yes | `scripts/install.ps1` | Scheduled Task at logon | Tailscale for Windows |
 
-Honest status: macOS is what this was developed and tested on. Linux is
-implemented and rehearsed (the unit file is rendered and the branch exercised),
-but has **not** been run on a real Linux box by the author. Native Windows is
-implemented and **untested** — PowerShell was written carefully, checked for
-structure, and not executed. If you hit something, an issue with the exact
-command and output is worth more than a bug report saying "doesn't work".
+Honest status, per platform:
+
+- **macOS** — developed and tested here; the daily driver.
+- **Linux** — implemented and rehearsed: both installer branches are exercised in
+  a sandbox, and the Linux branch runs end to end against a stub `systemctl`
+  (install and uninstall). **Not run on a real Linux box.**
+- **Windows** — implemented. It has been run **once**, on Windows 11 Pro ARM
+  (build 26200), on a machine without Hermes: environment, PowerShell, and
+  Scheduled-Task create/delete all passed; the panel and installer legs could not
+  be reached because that box had no real Python. Two real bugs came out of that
+  single run (the Microsoft Store `python` shim, and a cp1252 parsing break from a
+  non-ASCII `.ps1`), both fixed.
+
+So: Windows is "implemented and partially exercised", not "supported". If you run
+it, an issue with the exact command and output is worth more than a report saying
+"doesn't work" — the two bugs above were found from one pasted transcript.
 
 ---
 
