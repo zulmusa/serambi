@@ -51,6 +51,11 @@ Building from source skips all of it: `./scripts/install.sh` for the panel,
 
 ## What it looks like
 
+![A turn streaming in on a phone](docs/img/demo.gif)
+
+*One turn, on a phone: type, send, watch the answer arrive. No app switching, no
+terminal, no browser tabs.*
+
 ![The Serambi panel in a desktop browser](docs/img/panel-desktop.png)
 
 The panel renders the transcript straight from Hermes' own store: markdown,
