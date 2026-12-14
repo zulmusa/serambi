@@ -13,9 +13,15 @@ and *kept running* — that is what this page covers.
 Honest status, per platform:
 
 - **macOS** — developed and tested here; the daily driver.
-- **Linux** — implemented and rehearsed: both installer branches are exercised in
-  a sandbox, and the Linux branch runs end to end against a stub `systemctl`
-  (install and uninstall). **Not run on a real Linux box.**
+- **Linux** — **tested** on Debian 13 (trixie), arm64, under VMware Fusion:
+  `install.sh` wrote and enabled the systemd user unit, `systemctl --user
+  is-active` reported `active`, `kill -9` on the main PID was recovered by
+  `Restart=always`, and `/api/health`, the UI, `/api/sessions`, `/api/agents`,
+  `/api/pair`, `/api/open` and `smoke-test.sh` (6/6) all passed. `uninstall.sh`
+  removed the unit and left nothing listening. Two real bugs came out of that
+  run: the systemd unit hardcoded four env vars (so `config.env` edits never
+  reached the service), and the launcher assumed `curl` — a fresh Debian has
+  none, which made `--status` report "not running" on a healthy install.
 - **Windows** — implemented. It has been run **once**, on Windows 11 Pro ARM
   (build 26200), on a machine without Hermes: environment, PowerShell, and
   Scheduled-Task create/delete all passed; the panel and installer legs could not
@@ -83,6 +89,13 @@ loginctl enable-linger "$USER"
 
 `install.sh` tells you if lingering is off. Without it the panel runs until you
 close your SSH session, then dies quietly.
+
+### What a bare Linux box needs
+
+Only `bash`, `sed`, `awk` and `python3` — no `git`, no `curl`, no `pip`. The
+panel talks to Hermes over its own gateway client and to the browser over
+`http.server`; every HTTP probe in the launcher falls back to `python3` when
+`curl` is absent (Debian 13 ships without it).
 
 ### If there is no systemd
 
