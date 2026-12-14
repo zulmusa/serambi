@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Serambi launcher for native Windows.
 
@@ -142,7 +142,7 @@ function Show-Doctor {
   $db = Join-Path $hermesRoot 'state.db'
   if (Test-Path $db) { Say "  ok   state.db: $db" } else { Say "  FAIL no state.db at $db"; $ok = $false }
 
-  if (Test-Alive) { Say "  ok   panel answers on $Base" } else { Say "  ·    panel not running" }
+  if (Test-Alive) { Say "  ok   panel answers on $Base" } else { Say "  -    panel not running" }
   if ($ok) { Say ""; Say "prerequisites look fine." } else { Say ""; Say "something above needs fixing." }
 }
 

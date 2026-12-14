@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Verify Serambi's Windows support on this machine and print a PASS/FAIL report.
 
@@ -89,7 +89,7 @@ if ($shimPaths.Count -gt 0) {
   Record SKIP "python" ("ignored the Microsoft Store shim: " + ($shimPaths -join ', '))
 }
 if ($real.Count -eq 0) {
-  Record FAIL "python" "no real python on PATH — install Hermes (it ships one) or Python 3.12+"
+  Record FAIL "python" "no real python on PATH - install Hermes (it ships one) or Python 3.12+"
 } else {
   foreach ($c in $real) {
     try {
@@ -105,7 +105,7 @@ if ($real.Count -eq 0) {
     if ($ok -match 'ok') { $Python = $c; break }
   }
   if (-not $Python) {
-    Record FAIL "websockets" "a python exists but cannot import websockets — install Hermes for a ready environment"
+    Record FAIL "websockets" "a python exists but cannot import websockets - install Hermes for a ready environment"
   }
 }
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Install Serambi's panel on native Windows and register it to start at login.
 
@@ -140,9 +140,9 @@ if (-not (Test-Path $Token)) {
   if (-not $DryRun) {
     Set-Content -Path $Token -Value $val -NoNewline -Encoding ascii
   }
-  Say "  ✓ token written to $Token"
+  Say "  ok token written to $Token"
 } else {
-  Say "  · token already present, kept"
+  Say "  - token already present, kept"
 }
 
 $Cfg = Join-Path $DataDir 'config.env'
@@ -155,7 +155,7 @@ SERAMBI_IDLE_EXIT_S=0
 SERAMBI_VENV_PY=$Python
 "@
 if (-not $DryRun) { Set-Content -Path $Cfg -Value $cfgBody -Encoding ascii }
-Say "  ✓ $Cfg"
+Say "  ok $Cfg"
 
 # Scheduled Tasks cannot carry environment variables, so they get a launcher.
 $pythonw = Join-Path (Split-Path -Parent $Python) 'pythonw.exe'
@@ -171,12 +171,12 @@ set SERAMBI_IDLE_EXIT_S=0
 "$pythonw" "$Server"
 "@
 if (-not $DryRun) { Set-Content -Path $Launcher -Value $cmdBody -Encoding ascii }
-Say "  ✓ $Launcher"
+Say "  ok $Launcher"
 
 # ---------------------------------------------------------------- 4. login task
 Say "[4/4] Login task"
 if ($NoTask) {
-  Say "  · skipped (-NoTask). Start it with: $Launcher"
+  Say "  - skipped (-NoTask). Start it with: $Launcher"
 } else {
   $tr = '"' + $Launcher + '"'
   if ($DryRun) {
@@ -185,9 +185,9 @@ if ($NoTask) {
     # Remove first so re-running updates the target instead of failing.
     & schtasks /Delete /TN $TaskName /F 2>$null | Out-Null
     & schtasks /Create /TN $TaskName /SC ONLOGON /RL LIMITED /TR $tr /F | Out-Null
-    Say "  ✓ scheduled task '$TaskName' (runs at logon, as you, no admin needed)"
+    Say "  ok scheduled task '$TaskName' (runs at logon, as you, no admin needed)"
     & schtasks /Run /TN $TaskName | Out-Null
-    Say "  ✓ started"
+    Say "  ok started"
   }
 }
 

@@ -149,6 +149,22 @@ def main() -> int:
                         continue
                     warn.append((rel, i, why, hit[:60]))
 
+    # Windows-side portability: a non-ASCII .ps1 without a BOM breaks the parser
+    # on PowerShell 5.1 in a way that looks like a logic bug.
+    for rel in files:
+        if not rel.endswith(".ps1"):
+            continue
+        try:
+            raw = open(os.path.join(ROOT, rel), "rb").read()
+        except OSError:
+            continue
+        body = raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+        bad = sum(1 for b in body if b > 127)
+        if not raw.startswith(b"\xef\xbb\xbf"):
+            fatal.append((rel, 0, "a .ps1 without a UTF-8 BOM (PowerShell 5.1 reads it as cp1252)", ""))
+        if bad:
+            fatal.append((rel, 0, "a .ps1 with %d non-ASCII byte(s) that can end a string early" % bad, ""))
+
     if warn:
         print("privacy: warnings")
         seen = set()
