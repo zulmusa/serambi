@@ -11,6 +11,11 @@ not a browser tab you have to go hunting for.
 
 The Mac still does the work. Nothing is published to the open internet.
 
+**Small by design.** No build step, no account, no telemetry — one Python file
+and a page. Serambi is the simple, no-frills alternative to bigger clients like
+Hermes' own `hermes webapp` or [Kyllene](https://github.com/Giton22/kyllene):
+a few things done plainly, and only those.
+
 **Three times this beats walking back to the desk:**
 
 - **11 p.m., already in bed.** *"Did the backup finish?"* Read the answer without
@@ -95,10 +100,33 @@ panel posts a real system notification through them).
   Linux, a login Scheduled Task on Windows. Per-platform steps, including what is
   tested and what is not: **[docs/platforms.md](docs/platforms.md)**.
 
+### Small by design
+
+Serambi is meant to be small and light. It is for someone who wants a simple,
+no-frills way to read and answer Hermes from a phone, tablet or second screen —
+not a full workspace.
+
+Deliberately **not** here:
+
+- no config editor, no cron manager, no skills manager, no insights
+- no subagents, checkpoints, bots or rooms
+- no voice, no dictation, no watch apps, no push notifications through a broker
+- no build toolchain, no account, no sign-in link, no telemetry
+
+What that buys: a panel you can read in an afternoon, run on a Raspberry Pi or an
+old laptop, and trust because there is not much of it.
+
+If you want any of the above, use Hermes' own `hermes webapp` (the Desktop
+workspace served by the gateway) or
+[Kyllene](https://github.com/Giton22/kyllene) (Android, Wear OS, Pebble, desktop;
+bots, rooms, subagents, checkpoints, scheduled jobs, config, insights). Both do
+far more. Serambi is the one that does less, on purpose.
+
 ### Who it is for
 
 Anyone already running Hermes Agent who wants it out of the terminal and off the
 desk — on a tablet beside the bed, a phone in the kitchen, a laptop on the road.
+And anyone who wants the simple, no-frills alternative to a bigger client.
 
 ---
 
@@ -142,9 +170,10 @@ better tool. This is for reading and answering it from the sofa.
   macOS/Windows/Linux, with bots and rooms, subagents, checkpoints, scheduled
   jobs, capability switches, config editing, insights, E2E push and an offline
   copy of recent chats. If you want the full client, **that is the one**.
-- **Serambi** (this) — the small one: one Python file, a page any browser can
-  open, plus thin WebView shells for Android and macOS. No build toolchain, no
-  accounts, no sign-in link.
+- **Serambi** (this) — **small by design**: one Python file, a page any browser
+  can open, plus thin WebView shells for Android and macOS. No build toolchain, no
+  accounts, no sign-in link. It does fewer things than either of the above, and
+  that is the point.
 
 I would rather point you at the better tool than have you find it later and
 wonder why I didn't mention it.
