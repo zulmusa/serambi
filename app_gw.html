@@ -458,6 +458,67 @@
 
   .empty{margin:auto; text-align:center; color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:6px; align-items:center}
   .empty b{color:var(--text); font-size:15px}
+
+  /* ---------- sidebar, restyled ---------- */
+  .sidebar{
+    background:linear-gradient(180deg,var(--panel) 0%, color-mix(in srgb,var(--panel) 88%, var(--bg)) 100%);
+  }
+  .side-head{align-items:center; gap:10px; padding:14px 12px 12px}
+  .brand{gap:10px; min-width:0; flex:1}
+  .brand-mark{
+    width:32px; height:32px; flex:0 0 32px; border-radius:9px; display:grid; place-items:center;
+    background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff;
+    font-size:15px; font-weight:800; letter-spacing:-.02em;
+    box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 35%,transparent);
+  }
+  .brand-text{min-width:0; flex:1}
+  .brand-name{font-size:14.5px; font-weight:700; letter-spacing:-.01em}
+  .brand-sub{display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); margin-top:1px; min-width:0}
+  .brand-sub #brandSub{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .side-tools{display:flex; flex-direction:column; gap:7px; padding:0 12px 10px}
+  .side-field{
+    display:flex; align-items:center; gap:8px; height:34px; padding:0 10px;
+    border:1px solid var(--border); border-radius:10px; background:var(--bg);
+    transition:border-color .12s, box-shadow .12s;
+  }
+  .side-field:focus-within{border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  .side-field .side-i{color:var(--muted); font-size:12px; flex:0 0 auto}
+  .side-field select, .side-field input{
+    flex:1; min-width:0; height:100%; border:0; outline:0; background:transparent;
+    color:var(--text); font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none;
+  }
+  .side-field select{cursor:pointer}
+  .side-field input::placeholder{color:var(--muted)}
+  #chatList{padding:2px 8px 10px}
+  .sec-head{padding:12px 10px 5px; font-size:10px; letter-spacing:.09em}
+  .chat-item{
+    padding:9px 11px 9px 12px; border-radius:11px; position:relative;
+    transition:background .12s, border-color .12s;
+  }
+  .chat-item:hover{background:color-mix(in srgb,var(--raise) 75%, transparent)}
+  .chat-item.active{
+    background:color-mix(in srgb,var(--accent) 9%, var(--raise));
+    border-color:color-mix(in srgb,var(--accent) 30%, var(--border));
+  }
+  .chat-item.active::before{
+    content:""; position:absolute; left:3px; top:9px; bottom:9px; width:3px;
+    border-radius:3px; background:var(--accent);
+  }
+  .chat-item .t{font-weight:500}
+  .chat-item.active .t{font-weight:600}
+  .side-foot{padding:9px 12px; gap:8px}
+  .side-foot-r{display:flex; align-items:center; gap:8px}
+  .alerts-btn{
+    background:transparent; border:1px solid var(--border); color:var(--muted);
+    height:24px; padding:0 8px; border-radius:999px; cursor:pointer; font-size:11px; line-height:1;
+  }
+  .alerts-btn:hover{color:var(--text); border-color:var(--accent)}
+  .alerts-btn.on{
+    color:var(--accent); border-color:color-mix(in srgb,var(--accent) 55%,transparent);
+    background:color-mix(in srgb,var(--accent) 10%, transparent);
+  }
+  /* Approval / clarify card gets the accent edge so a blocked turn is visible. */
+  .approval{border-left:3px solid var(--accent)}
 </style>
 </head>
 <body>
@@ -479,25 +540,32 @@ window.onerror = function (msg, src, line, col) {
 <div class="app">
   <aside class="sidebar">
     <div class="side-head">
-      <div class="brand"><span class="dot off" id="connDot"></span>
-        <div class="brand-name">Serambi <span class="brand-sep">·</span> Awang<div class="sub">gateway · live</div></div>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div class="brand-text">
+          <div class="brand-name">Serambi</div>
+          <div class="brand-sub"><span class="dot off" id="connDot"></span><span id="brandSub">Awang · gateway live</span></div>
+        </div>
       </div>
-      <button class="icon-btn" id="refresh" title="Refresh conversations">↻</button>
+      <button class="icon-btn" id="refresh" title="Refresh conversations" aria-label="Refresh conversations">↻</button>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;padding:0 10px 8px">
-      <label for="agentSel" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Agent</label>
-      <select id="agentSel" title="Which agent's conversations to show"
-        style="flex:1;min-width:0;padding:7px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;font-size:12px;outline:none">
-      </select>
-    </div>
-    <div style="padding:0 10px 8px">
-      <input id="search" type="search" placeholder="Search sessions…"
-        style="width:100%; padding:7px 10px; border-radius:9px; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; font-size:12px; outline:none" />
+    <div class="side-tools">
+      <label class="side-field" title="Which agent's conversations to show">
+        <span class="side-i" aria-hidden="true">◆</span>
+        <select id="agentSel" aria-label="Agent"></select>
+      </label>
+      <label class="side-field" title="Search sessions">
+        <span class="side-i" aria-hidden="true">⌕</span>
+        <input id="search" type="search" placeholder="Search sessions…" autocomplete="off" spellcheck="false" aria-label="Search sessions" />
+      </label>
     </div>
     <div id="chatList"></div>
     <div class="side-foot">
       <span id="version">local · v1</span>
-      <span id="conn">—</span>
+      <span class="side-foot-r">
+        <button class="alerts-btn" id="notifyBtn" type="button" title="Notifications">🔔</button>
+        <span id="conn">—</span>
+      </span>
     </div>
   </aside>
 
@@ -586,6 +654,7 @@ window.onerror = function (msg, src, line, col) {
     modelBtn: $("#modelBtn"), modelSheet: $("#modelSheet"), msAgent: $("#msAgent"),
     msSearch: $("#msSearch"), msList: $("#msList"), msClose: $("#msClose"),
     msEfforts: $("#msEfforts"), msDefault: $("#msDefault"),
+    notifyBtn: $("#notifyBtn"), brandSub: $("#brandSub"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -633,6 +702,57 @@ window.onerror = function (msg, src, line, col) {
   if (el.updPill) el.updPill.addEventListener("click", () => location.reload());
   setInterval(checkBuild, 30000);
   addEventListener("load", checkBuild);
+  /* ---------- notifications ---------- */
+  // Opt-in, and off by default: a browser only lets a page ask for permission
+  // from a user gesture, so the toggle in the sidebar footer is that gesture.
+  // Where the shell provides one (Android/macOS), window.SerambiNotify is used
+  // instead of the browser Notification API, which WebViews do not implement.
+  let notifyOn = lsGet("awang-notify") === "1";
+  const notifyNative = window.SerambiNotify || null;
+
+  function notifyPermission() {
+    if (notifyNative) return "granted";
+    if (!("Notification" in window)) return "unsupported";
+    return Notification.permission;
+  }
+  function paintNotify() {
+    if (!el.notifyBtn) return;
+    el.notifyBtn.classList.toggle("on", notifyOn);
+    el.notifyBtn.textContent = notifyOn ? "🔔 On" : "🔔";
+    el.notifyBtn.title = notifyPermission() === "unsupported"
+      ? "This browser has no Notification API"
+      : notifyOn ? "Alerts on — click to turn off"
+      : "Notify me when a reply is ready or an approval is needed";
+  }
+  async function setNotify(on) {
+    if (on && notifyPermission() === "unsupported") {
+      el.liveHint.textContent = "this browser has no notifications";
+      return;
+    }
+    if (on && !notifyNative && "Notification" in window && Notification.permission === "default") {
+      try { await Notification.requestPermission(); } catch (e) { /* denied or blocked */ }
+    }
+    notifyOn = on;
+    lsSet("awang-notify", on ? "1" : "0");
+    paintNotify();
+  }
+  function notify(title, body, tag) {
+    if (!notifyOn) return;
+    if (!document.hidden && document.hasFocus()) return;   // you are looking at it
+    const payload = { title: title || "Serambi", body: String(body || "").slice(0, 180), tag: tag || "serambi" };
+    try {
+      if (notifyNative && notifyNative.post) { notifyNative.post(JSON.stringify(payload)); return; }
+      if ("Notification" in window && Notification.permission === "granted") {
+        const n = new Notification(payload.title, { body: payload.body, tag: payload.tag });
+        n.onclick = () => { window.focus(); n.close(); };
+      }
+    } catch (e) { /* a notification is a courtesy; never break a turn over it */ }
+  }
+  if (el.notifyBtn) el.notifyBtn.addEventListener("click", () => setNotify(!notifyOn));
+  paintNotify();
+  // Reachable from a shell's injected script and from tests in this file.
+  window.__serambiNotify = notify;
+
   let pollTick = 0;
 
   function atBottom() {
@@ -641,7 +761,7 @@ window.onerror = function (msg, src, line, col) {
 
   async function pollOnce() {
     if (!current || inflight > 0 || refreshing) return;
-    if (document.hidden) return;   // closed/minimised: no traffic, no wakeups
+    if (document.hidden && !notifyOn) return;   // no traffic, no wakeups — unless alerts are on
     const sid = current;
     try {
       const r = await fetch("/api/sig?session=" + encodeURIComponent(sid)
@@ -651,6 +771,12 @@ window.onerror = function (msg, src, line, col) {
       const now = d.count + ":" + d.last;
       if (!sig) { sig = now; return; }        // baseline established by the open
       if (now === sig) return;
+      if (document.hidden) {                  // away: notify, do not reload under them
+        notify((currentMeta && currentMeta.title) || "Serambi", "New messages in this conversation",
+               "poll-" + sid + "-" + now);
+        sig = now;
+        return;
+      }
       if (!atBottom()) {                      // never yank a reader mid-scroll
         el.newPill.classList.remove("hidden");
         return;
@@ -1819,6 +1945,8 @@ window.onerror = function (msg, src, line, col) {
         setActivity(bubble, ev.text.slice(0, 70));
       } else if (ev.event === "needs_input") {
         setActivity(bubble, ev.kind === "clarify" ? "Waiting for your answer" : "Waiting for your approval");
+        notify(ev.kind === "clarify" ? "Needs your answer" : "Needs your approval",
+               ev.question || ev.command || "", "input-" + id);
         bubble.appendChild(promptCard(id, ev));
         el.messages.scrollTop = el.messages.scrollHeight;
       } else if (ev.event === "done") {
@@ -1828,6 +1956,7 @@ window.onerror = function (msg, src, line, col) {
         if (row) row.remove();
         detachLive();
         el.liveHint.textContent = "";
+        notify("Reply ready", acc || "The turn finished.", "done-" + id);
         openSession(id);           // pull the settled transcript
       } else if (ev.event === "error") {
         stopLive(bubble);
@@ -1940,6 +2069,8 @@ window.onerror = function (msg, src, line, col) {
             setActivity(bubble, ev.text.slice(0, 70));
           } else if (ev.event === "needs_input") {
             setActivity(bubble, ev.kind === "clarify" ? "Waiting for your answer" : "Waiting for your approval");
+            notify(ev.kind === "clarify" ? "Needs your answer" : "Needs your approval",
+                   ev.question || ev.command || "", "input-" + current);
             bubble.appendChild(promptCard(current, ev));
             el.messages.scrollTop = el.messages.scrollHeight;
           } else if (ev.event === "start") {
@@ -1950,6 +2081,7 @@ window.onerror = function (msg, src, line, col) {
             stopLive(bubble);
             const row = bubble.closest(".msg"); if (row) row.remove();
             detachLive();
+            notify("Reply ready", acc || "The turn finished.", "done-" + current);
             // Only the LAST outstanding send may reload the transcript —
             // otherwise it erases a reply that is still queued behind it.
             if (inflight <= 1) await openSession(current);
@@ -2035,7 +2167,11 @@ window.onerror = function (msg, src, line, col) {
   });
   setInterval(() => { if (!document.hidden) loadSessions(); }, 15000);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { sig = ""; pollOnce(); loadSessions(); }  // catch up on return
+    if (!document.hidden) {                 // catch up on return
+      sig = "";
+      loadSessions();
+      if (current) refreshNow(current, ""); else pollOnce();
+    }
   });
   startPoll();
 

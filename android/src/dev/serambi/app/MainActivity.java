@@ -2,6 +2,14 @@ package dev.serambi.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -63,6 +71,9 @@ public class MainActivity extends Activity {
         // to copy — an everyday action — and hijacked it with a full-screen
         // setup page. Only the page's own control may open setup now.
         web.addJavascriptInterface(new SetupBridge(), "SerambiNative");
+        // WebView has no Notification API; the page calls this instead when the
+        // reader turns alerts on (window.SerambiNotify).
+        web.addJavascriptInterface(new NotifyBridge(), "SerambiNotify");
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -273,6 +284,70 @@ public class MainActivity extends Activity {
                     showSetup(null);
                 }
             });
+        }
+    }
+
+    private static final String NOTIFY_CHANNEL = "serambi";
+    private static final int NOTIFY_PERM = 77;
+    private String pendingTag, pendingTitle, pendingBody;
+
+    /** Lets the page raise a system notification — WebView has no Notification API. */
+    private class NotifyBridge {
+        @android.webkit.JavascriptInterface
+        public void post(final String json) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        org.json.JSONObject o = new org.json.JSONObject(json);
+                        showNotification(o.optString("tag", "serambi"),
+                                o.optString("title", "Serambi"),
+                                o.optString("body", ""));
+                    } catch (Exception ignored) { }
+                }
+            });
+        }
+    }
+
+    private void showNotification(String tag, String title, String body) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            // Ask once, then post what was waiting so the first alert is not lost.
+            pendingTag = tag; pendingTitle = title; pendingBody = body;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIFY_PERM);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(NOTIFY_CHANNEL, "Serambi",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("Replies and approvals from your agent");
+            nm.createNotificationChannel(ch);
+        }
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, NOTIFY_CHANNEL)
+                : new Notification.Builder(this);
+        b.setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true);
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        b.setContentIntent(PendingIntent.getActivity(this, 0, open, flags));
+        nm.notify(tag.hashCode(), b.build());
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] granted) {
+        super.onRequestPermissionsResult(code, perms, granted);
+        if (code == NOTIFY_PERM && granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED
+                && pendingTitle != null) {
+            showNotification(pendingTag, pendingTitle, pendingBody);
+            pendingTitle = null;
         }
     }
 

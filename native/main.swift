@@ -10,6 +10,7 @@
 // built on.
 import Cocoa
 import WebKit
+import UserNotifications
 
 private let kDefaultBase = "http://127.0.0.1:8791"
 private let kRepoURL = "https://github.com/zulmusa/serambi"
@@ -216,7 +217,7 @@ final class SettingsController: NSObject {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     var status: NSTextField!
@@ -250,6 +251,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        // WKWebView has no Notification API. The page's window.SerambiNotify
+        // becomes this message handler, and the handler posts a real macOS
+        // notification — so "reply ready" works with the window in the
+        // background, which is the whole point of it.
+        let ucc = WKUserContentController()
+        ucc.add(self, name: "serambiNotify")
+        let bridge = """
+        window.SerambiNotify = { post: function (s) {
+            window.webkit.messageHandlers.serambiNotify.postMessage(String(s));
+        } };
+        """
+        ucc.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController = ucc
+
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
         web = WKWebView(frame: frame, configuration: config)
         web.navigationDelegate = self
@@ -406,6 +423,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             .version: "",
             .credits: credits,
         ])
+    }
+
+    // MARK: notifications from the page
+    func userContentController(_ controller: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == "serambiNotify",
+              let body = message.body as? String,
+              let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let content = UNMutableNotificationContent()
+        content.title = (obj["title"] as? String) ?? "Serambi"
+        content.body = (obj["body"] as? String) ?? ""
+        content.sound = .default
+        let tag = (obj["tag"] as? String) ?? "serambi"
+        let req = UNNotificationRequest(identifier: tag, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
     }
 
     // MARK: web view

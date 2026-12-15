@@ -67,6 +67,12 @@ and a reply arrow on every bubble. The agent picker, the model chip and the
 thinking-level control are in the same screen — because switching which agent or
 model you are talking to should not mean finding a different app.
 
+**Alerts are opt-in.** The 🔔 button at the foot of the sidebar asks the browser
+for notification permission; after that you get a notification when a reply is
+ready or an approval is waiting while the tab is in the background (or the page is
+open in the Android/macOS shells — those have no browser Notification API, so the
+panel posts a real system notification through them).
+
 ---
 
 ### What it is
