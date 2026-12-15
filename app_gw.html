@@ -519,6 +519,14 @@
   }
   /* Approval / clarify card gets the accent edge so a blocked turn is visible. */
   .approval{border-left:3px solid var(--accent)}
+
+  .side-filters{display:flex; gap:7px}
+  .mini-field{flex:1; min-width:0; height:30px; display:flex; align-items:center;
+    border:1px solid var(--border); border-radius:9px; background:var(--bg); padding:0 8px}
+  .mini-field:focus-within{border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  .mini-field select{flex:1; min-width:0; width:100%; height:100%; border:0; outline:0; background:transparent;
+    color:var(--muted); font:inherit; font-size:11.5px; appearance:none; -webkit-appearance:none; cursor:pointer}
+  .mini-field select:hover{color:var(--text)}
 </style>
 </head>
 <body>
@@ -558,6 +566,24 @@ window.onerror = function (msg, src, line, col) {
         <span class="side-i" aria-hidden="true">⌕</span>
         <input id="search" type="search" placeholder="Search sessions…" autocomplete="off" spellcheck="false" aria-label="Search sessions" />
       </label>
+      <div class="side-filters">
+        <label class="mini-field" title="Filter sessions">
+          <select id="filterSel" aria-label="Filter sessions">
+            <option value="all">All sessions</option>
+            <option value="working">Working now</option>
+            <option value="chats">Chats</option>
+            <option value="cron">Cron runs</option>
+          </select>
+        </label>
+        <label class="mini-field" title="Sort sessions">
+          <select id="sortSel" aria-label="Sort sessions">
+            <option value="recent">Recent</option>
+            <option value="oldest">Oldest</option>
+            <option value="messages">Most messages</option>
+            <option value="title">Title A–Z</option>
+          </select>
+        </label>
+      </div>
     </div>
     <div id="chatList"></div>
     <div class="side-foot">
@@ -655,6 +681,7 @@ window.onerror = function (msg, src, line, col) {
     msSearch: $("#msSearch"), msList: $("#msList"), msClose: $("#msClose"),
     msEfforts: $("#msEfforts"), msDefault: $("#msDefault"),
     notifyBtn: $("#notifyBtn"), brandSub: $("#brandSub"),
+    filterSel: $("#filterSel"), sortSel: $("#sortSel"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -662,6 +689,21 @@ window.onerror = function (msg, src, line, col) {
   };
 
   let filterText = "";
+  // Filter + sort of the session list, remembered across reloads.
+  let filterBy = lsGet("awang-filter") || "all";
+  let sortBy = lsGet("awang-sort") || "recent";
+  const SORTERS = {
+    recent:   (a, b) => (b.last_active || b.started_at || 0) - (a.last_active || a.started_at || 0),
+    oldest:   (a, b) => (a.last_active || a.started_at || 0) - (b.last_active || b.started_at || 0),
+    messages: (a, b) => (b.count || 0) - (a.count || 0),
+    title:    (a, b) => String(a.title || "").localeCompare(String(b.title || "")),
+  };
+  const FILTERS = {
+    all:     () => true,
+    working: (s) => !!s.running,
+    chats:   (s) => s.group !== "cron",
+    cron:    (s) => s.group === "cron",
+  };
 
   // Which agent's conversations are on screen. Persisted so a tablet stays on
   // the agent it was left on rather than silently resetting to the default.
@@ -1813,14 +1855,17 @@ window.onerror = function (msg, src, line, col) {
     const q = filterText.trim().toLowerCase();
     const match = (s) => !q || ((s.title || "") + " " + (s.source || "") + " " + (s.cwd || ""))
       .toLowerCase().includes(q);
-    const all = sessions.filter(match);
-    const human = all.filter((s) => s.group !== "cron");
+    const keep = FILTERS[filterBy] || FILTERS.all;
+    const all = sessions.filter(match).filter(keep).sort(SORTERS[sortBy] || SORTERS.recent);
+    let human = all.filter((s) => s.group !== "cron");
     const cron = all.filter((s) => s.group === "cron");
+    if (filterBy === "cron") human = [];      // that filter is the cron list
 
     if (!all.length) {
       const d = document.createElement("div");
       d.style.cssText = "color:var(--muted);font-size:12px;padding:12px 10px";
-      d.textContent = q ? "No session matches “" + filterText + "”" : "No sessions";
+      d.textContent = q ? "No session matches “" + filterText + "”"
+                        : (filterBy === "working" ? "Nothing is working right now" : "No sessions");
       el.chatList.appendChild(d);
       return;
     }
@@ -1854,12 +1899,13 @@ window.onerror = function (msg, src, line, col) {
       human.forEach((s) => el.chatList.appendChild(row(s)));
     }
     if (cron.length) {
+      const open = cronOpen || filterBy === "cron";
       const h = document.createElement("div");
       h.className = "sec-head clickable";
-      h.innerHTML = "<span>" + (cronOpen ? "▾" : "▸") + " Cron runs</span><span>" + cron.length + "</span>";
+      h.innerHTML = "<span>" + (open ? "▾" : "▸") + " Cron runs</span><span>" + cron.length + "</span>";
       h.addEventListener("click", () => { cronOpen = !cronOpen; renderSessions(); });
       el.chatList.appendChild(h);
-      if (cronOpen) cron.forEach((s) => el.chatList.appendChild(row(s)));
+      if (open) cron.forEach((s) => el.chatList.appendChild(row(s)));
     }
   }
 
@@ -2172,6 +2218,18 @@ window.onerror = function (msg, src, line, col) {
       loadSessions();
       if (current) refreshNow(current, ""); else pollOnce();
     }
+  });
+  el.filterSel.value = (FILTERS[filterBy] ? filterBy : "all");
+  el.filterSel.addEventListener("change", () => {
+    filterBy = el.filterSel.value;
+    lsSet("awang-filter", filterBy);
+    renderSessions();
+  });
+  el.sortSel.value = (SORTERS[sortBy] ? sortBy : "recent");
+  el.sortSel.addEventListener("change", () => {
+    sortBy = el.sortSel.value;
+    lsSet("awang-sort", sortBy);
+    renderSessions();
   });
   startPoll();
 
