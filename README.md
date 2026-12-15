@@ -127,6 +127,22 @@ Serambi is the narrower thing, and deliberately so:
 If you're going to administer the agent from a browser, `hermes webapp` is the
 better tool. This is for reading and answering it from the sofa.
 
+### Other projects in the same space
+
+- **Hermes' own `hermes webapp`** — the Desktop workspace served by the gateway;
+  the full manager. Use it for config, cron, profiles, sessions.
+- **[Kyllene](https://github.com/Giton22/kyllene)** — a far more complete native
+  client for the same gateway: Android, Wear OS, Pebble, plus a desktop app for
+  macOS/Windows/Linux, with bots and rooms, subagents, checkpoints, scheduled
+  jobs, capability switches, config editing, insights, E2E push and an offline
+  copy of recent chats. If you want the full client, **that is the one**.
+- **Serambi** (this) — the small one: one Python file, a page any browser can
+  open, plus thin WebView shells for Android and macOS. No build toolchain, no
+  accounts, no sign-in link.
+
+I would rather point you at the better tool than have you find it later and
+wonder why I didn't mention it.
+
 ## Remote access: what the tunnel sees
 
 Optional, and worth understanding before you turn it on. Serambi works entirely
