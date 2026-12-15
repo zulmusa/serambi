@@ -527,6 +527,25 @@
   .mini-field select{flex:1; min-width:0; width:100%; height:100%; border:0; outline:0; background:transparent;
     color:var(--muted); font:inherit; font-size:11.5px; appearance:none; -webkit-appearance:none; cursor:pointer}
   .mini-field select:hover{color:var(--text)}
+
+  /* labels above the controls, and a little colour */
+  .side-row{display:flex; align-items:center; gap:9px}
+  .side-row .side-field{flex:1; min-width:0}
+  .field-lab{
+    flex:0 0 auto; font-size:10px; font-weight:700; letter-spacing:.09em;
+    text-transform:uppercase; color:var(--accent);
+  }
+  .mini-col{flex:1; min-width:0; display:flex; flex-direction:column; gap:4px}
+  .mini-lab{font-size:9.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; padding-left:2px}
+  .mini-lab-filter{color:color-mix(in srgb, var(--live) 62%, var(--muted))}
+  .mini-lab-sort{color:color-mix(in srgb, #f5a524 70%, var(--muted))}
+  .side-filters{align-items:flex-end}
+  .sec-head span:last-child{color:var(--accent); font-variant-numeric:tabular-nums}
+  .live-txt{color:var(--live)}
+  .badge.tg{color:#2fb3e8; border-color:color-mix(in srgb,#2fb3e8 45%,transparent)}
+  .badge.cron{color:color-mix(in srgb,#f5a524 75%,var(--text)); border-color:color-mix(in srgb,#f5a524 40%,transparent)}
+  .chat-item .t{color:var(--text)}
+  .chat-item.active .t{color:color-mix(in srgb,var(--accent) 45%, var(--text))}
 </style>
 </head>
 <body>
@@ -558,31 +577,40 @@ window.onerror = function (msg, src, line, col) {
       <button class="icon-btn" id="refresh" title="Refresh conversations" aria-label="Refresh conversations">↻</button>
     </div>
     <div class="side-tools">
-      <label class="side-field" title="Which agent's conversations to show">
-        <span class="side-i" aria-hidden="true">◆</span>
-        <select id="agentSel" aria-label="Agent"></select>
-      </label>
+      <div class="side-row">
+        <span class="field-lab">Agent</span>
+        <label class="side-field" title="Which agent's conversations to show">
+          <span class="side-i" aria-hidden="true">◆</span>
+          <select id="agentSel" aria-label="Agent"></select>
+        </label>
+      </div>
       <label class="side-field" title="Search sessions">
         <span class="side-i" aria-hidden="true">⌕</span>
         <input id="search" type="search" placeholder="Search sessions…" autocomplete="off" spellcheck="false" aria-label="Search sessions" />
       </label>
       <div class="side-filters">
-        <label class="mini-field" title="Filter sessions">
-          <select id="filterSel" aria-label="Filter sessions">
-            <option value="all">All sessions</option>
-            <option value="working">Working now</option>
-            <option value="chats">Chats</option>
-            <option value="cron">Cron runs</option>
-          </select>
-        </label>
-        <label class="mini-field" title="Sort sessions">
-          <select id="sortSel" aria-label="Sort sessions">
-            <option value="recent">Recent</option>
-            <option value="oldest">Oldest</option>
-            <option value="messages">Most messages</option>
-            <option value="title">Title A–Z</option>
-          </select>
-        </label>
+        <div class="mini-col">
+          <span class="mini-lab mini-lab-filter">Filter</span>
+          <label class="mini-field" title="Filter sessions">
+            <select id="filterSel" aria-label="Filter sessions">
+              <option value="all">All sessions</option>
+              <option value="working">Working now</option>
+              <option value="chats">Chats</option>
+              <option value="cron">Cron runs</option>
+            </select>
+          </label>
+        </div>
+        <div class="mini-col">
+          <span class="mini-lab mini-lab-sort">Sort</span>
+          <label class="mini-field" title="Sort sessions">
+            <select id="sortSel" aria-label="Sort sessions">
+              <option value="recent">Recent</option>
+              <option value="oldest">Oldest</option>
+              <option value="messages">Most messages</option>
+              <option value="title">Title A–Z</option>
+            </select>
+          </label>
+        </div>
       </div>
     </div>
     <div id="chatList"></div>
@@ -1881,14 +1909,14 @@ window.onerror = function (msg, src, line, col) {
       const d = document.createElement("div");
       d.className = "chat-item" + (s.id === current ? " active" : "");
       const badge = s.source === "gui" ? '<span class="badge gui">desktop</span>'
-                  : s.source === "telegram" ? '<span class="badge gui">telegram</span>'
-                  : s.source === "cron" ? '<span class="badge">cron</span>'
+                  : s.source === "telegram" ? '<span class="badge tg">telegram</span>'
+                  : s.source === "cron" ? '<span class="badge cron">cron</span>'
                   : "";
       const ws = s.cwd && !/^\/(Users|home)\/[^\/]+\/?$/.test(s.cwd)
         ? '<span class="badge">' + esc(s.cwd.split("/").pop()) + "</span>" : "";
       d.innerHTML = '<span class="t">' + esc(s.title || "(untitled)") + "</span>"
         + '<span class="c">'
-        + (s.running ? '<span class="live-dot"></span><span>working…</span>' : "")
+        + (s.running ? '<span class="live-dot"></span><span class="live-txt">working…</span>' : "")
         + badge + ws + "<span>" + (s.count || 0) + " msgs</span></span>";
       d.addEventListener("click", () => openSession(s.id));
       return d;
