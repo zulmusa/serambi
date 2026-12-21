@@ -546,6 +546,30 @@
   .badge.cron{color:color-mix(in srgb,#f5a524 75%,var(--text)); border-color:color-mix(in srgb,#f5a524 40%,transparent)}
   .chat-item .t{color:var(--text)}
   .chat-item.active .t{color:color-mix(in srgb,var(--accent) 45%, var(--text))}
+
+  .new-chat{display:flex; align-items:center; justify-content:center; gap:6px; width:100%; height:36px;
+    border-radius:10px; border:1px solid color-mix(in srgb,var(--accent) 45%, var(--border));
+    background:color-mix(in srgb,var(--accent) 12%, transparent); color:var(--text);
+    font:inherit; font-size:12.5px; font-weight:600; cursor:pointer}
+  .new-chat:hover{border-color:var(--accent); color:var(--accent)}
+  .new-chat[disabled]{opacity:.5; cursor:default}
+  .composer-wrap{position:relative}
+  .slash-menu{position:absolute; left:16px; right:16px; bottom:100%; margin-bottom:8px; max-height:264px;
+    overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    box-shadow:var(--shadow); z-index:40; padding:4px}
+  .slash-item{display:flex; flex-direction:column; gap:2px; width:100%; text-align:left; background:none;
+    border:0; border-radius:8px; padding:8px 10px; cursor:pointer; color:var(--text); font:inherit}
+  .slash-item.on, .slash-item:hover{background:var(--raise)}
+  .slash-item .s-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; color:var(--accent)}
+  .slash-item .s-meta{font-size:11px; color:var(--muted); line-height:1.35}
+
+  .slash-out{margin:10px auto; max-width:748px; padding:10px 12px; border:1px solid var(--border);
+    border-left:3px solid var(--accent); border-radius:10px; background:var(--panel);
+    font-size:12.5px; color:var(--text)}
+  .slash-out .s-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px;
+    color:var(--accent); display:block; margin-bottom:4px}
+  .slash-out .s-body :first-child{margin-top:0}
+  .slash-out .s-body :last-child{margin-bottom:0}
 </style>
 </head>
 <body>
@@ -577,6 +601,9 @@ window.onerror = function (msg, src, line, col) {
       <button class="icon-btn" id="refresh" title="Refresh conversations" aria-label="Refresh conversations">↻</button>
     </div>
     <div class="side-tools">
+      <button id="newChat" class="new-chat" type="button" title="Start a new conversation">
+        <span aria-hidden="true">＋</span> New chat
+      </button>
       <div class="side-row">
         <span class="field-lab">Agent</span>
         <label class="side-field" title="Which agent's conversations to show">
@@ -665,13 +692,14 @@ window.onerror = function (msg, src, line, col) {
         </div>
         <button class="rb-x" id="rbCancel" title="Cancel reply">×</button>
       </div>
+      <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="Slash commands"></div>
       <div class="composer">
-        <textarea id="input" rows="1" placeholder="Message…"></textarea>
+        <textarea id="input" rows="1" placeholder="Message…  ·  type / for commands"></textarea>
         <button id="stop" class="hidden" title="Interrupt the running turn">Stop</button>
         <button id="send">Send</button>
       </div>
       <div class="hint">
-        <span>Enter to send · Shift+Enter newline</span>
+        <span>Enter to send · Shift+Enter newline · / for commands</span>
         <span>Hover a bubble ↩ or select text to reply</span>
         <span id="liveHint"></span>
       </div>
@@ -710,6 +738,7 @@ window.onerror = function (msg, src, line, col) {
     msEfforts: $("#msEfforts"), msDefault: $("#msDefault"),
     notifyBtn: $("#notifyBtn"), brandSub: $("#brandSub"),
     filterSel: $("#filterSel"), sortSel: $("#sortSel"),
+    newChat: $("#newChat"), slashMenu: $("#slashMenu"),
     newPill: $("#newPill"), updPill: $("#updPill"),
     findBtn: $("#findBtn"), findBox: $("#findBox"), findInput: $("#findInput"),
     findCount: $("#findCount"), findPrev: $("#findPrev"), findNext: $("#findNext"),
@@ -2052,10 +2081,122 @@ window.onerror = function (msg, src, line, col) {
   }
   el.input.addEventListener("input", autoGrow);
   el.input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    const menuOpen = el.slashMenu && !el.slashMenu.classList.contains("hidden");
+    if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      if (!slashItems.length) return;
+      slashIdx = (slashIdx + (e.key === "ArrowDown" ? 1 : -1) + slashItems.length) % slashItems.length;
+      renderSlash();
+      return;
+    }
+    if (menuOpen && e.key === "Tab") {
+      e.preventDefault();
+      if (slashItems[slashIdx]) pickSlash(slashItems[slashIdx]);
+      return;
+    }
+    if (menuOpen && e.key === "Escape") { e.preventDefault(); hideSlash(); return; }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (menuOpen && slashItems[slashIdx]) { pickSlash(slashItems[slashIdx]); return; }
+      send();
+    }
     if (e.key === "Escape" && replyTarget) clearReply();
   });
+  el.input.addEventListener("input", () => { updateSlash(); });
+  el.input.addEventListener("blur", () => { setTimeout(hideSlash, 120); });
   el.send.addEventListener("click", send);
+
+  /* ---------- new chat ---------- */
+  async function newChat() {
+    if (el.newChat) el.newChat.disabled = true;
+    try {
+      const r = await fetch("/api/new_session", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: agent }),
+      });
+      const d = await r.json();
+      if (!d.ok || !d.session_id) throw new Error(d.error || "could not create a session");
+      current = d.session_id;
+      currentMeta = { model: "", title: null };
+      messages = [];
+      sig = "";
+      el.chatTitle.textContent = "New chat";
+      el.messages.innerHTML = '<div class="empty"><b>New chat</b><span>Type a message to start.</span></div>';
+      el.input.focus();
+      await loadSessions();
+    } catch (err) {
+      el.liveHint.textContent = "new chat failed: " + String(err.message).slice(0, 80);
+    } finally {
+      if (el.newChat) el.newChat.disabled = false;
+    }
+  }
+  if (el.newChat) el.newChat.addEventListener("click", newChat);
+
+  /* ---------- slash menu ---------- */
+  let slashItems = [];
+  let slashIdx = -1;
+  let slashSeq = 0;
+
+  function hideSlash() {
+    if (!el.slashMenu) return;
+    el.slashMenu.classList.add("hidden");
+    el.slashMenu.innerHTML = "";
+    slashItems = [];
+    slashIdx = -1;
+  }
+
+  function renderSlash() {
+    if (!el.slashMenu) return;
+    if (!slashItems.length) { hideSlash(); return; }
+    el.slashMenu.innerHTML = "";
+    slashItems.forEach((it, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "slash-item" + (i === slashIdx ? " on" : "");
+      b.innerHTML = '<span class="s-cmd">' + esc(it.display || ("/" + it.text)) + "</span>"
+        + (it.meta ? '<span class="s-meta">' + esc(it.meta) + "</span>" : "");
+      // mousedown, not click: the textarea loses focus on click and the menu
+      // would disappear before the handler ran.
+      b.addEventListener("mousedown", (e) => { e.preventDefault(); pickSlash(it); });
+      el.slashMenu.appendChild(b);
+    });
+    el.slashMenu.classList.remove("hidden");
+    const on = el.slashMenu.querySelector(".slash-item.on");
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+  }
+
+  async function updateSlash() {
+    const v = el.input.value;
+    const m = v.match(/(?:^|\s)(\/[^\s]*)$/);
+    if (!m) { hideSlash(); return; }
+    const seq = ++slashSeq;
+    try {
+      const r = await fetch("/api/slash", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: m[1], agent: agent, session_id: current || "" }),
+      });
+      const d = await r.json();
+      if (seq !== slashSeq) return;             // a newer keystroke won
+      slashItems = (d.items || []).slice(0, 8);
+      slashIdx = slashItems.length ? 0 : -1;
+      renderSlash();
+    } catch { /* menu is a convenience; typing still works */ }
+  }
+
+  function pickSlash(it) {
+    const v = el.input.value;
+    const m = v.match(/(?:^|\s)(\/[^\s]*)$/);
+    if (!m) return;
+    const token = "/" + (it.text || "");
+    const next = v.slice(0, v.length - m[1].length) + token;
+    // A command that takes an argument stays in the box for the user to finish;
+    // a bare one is executed straight away.
+    const needsArg = /\[|\</.test(it.meta || "");
+    el.input.value = needsArg ? next + " " : next;
+    hideSlash();
+    autoGrow();
+    el.input.focus();
+  }
   el.refresh.addEventListener("click", () => {
     loadSessions();
     if (current) refreshNow(current, "");
@@ -2080,6 +2221,7 @@ window.onerror = function (msg, src, line, col) {
   async function send() {
     const text = el.input.value.trim();
     if (!text || !current) return;
+    if (text.startsWith("/")) { return runSlash(text); }
     const quote = replyTarget;
 
     // Sending while a turn runs is allowed: the owner queues the admission and
@@ -2175,6 +2317,40 @@ window.onerror = function (msg, src, line, col) {
         stopClock();
       }
       el.input.focus();
+    }
+  }
+
+  /* ---------- slash execution ---------- */
+  async function runSlash(cmd) {
+    if (!cmd || !current) return;
+    el.input.value = ""; autoGrow(); hideSlash();
+    try {
+      const r = await fetch("/api/slash_exec", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: current, command: cmd, agent: agent }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        el.liveHint.textContent = (d.error || "command failed").slice(0, 90);
+        return;
+      }
+      const out = String(d.output || d.warning || "").trim();
+      if (out) {
+        // Show it as an assistant-style notice in the transcript area, not a bubble
+        // attributed to the agent (it is command output, e.g. /status).
+        const note = document.createElement("div");
+        note.className = "slash-out";
+        note.innerHTML = '<span class="s-cmd">' + esc(cmd) + '</span><div class="s-body">' + md(out) + "</div>";
+        el.messages.appendChild(note);
+        el.messages.scrollTop = el.messages.scrollHeight;
+        hydrateBlocks(note);
+      } else {
+        el.liveHint.textContent = "command ran";
+      }
+      // /new and /reset change the session on the gateway: refresh the list.
+      if (/^\/(new|reset|branch|fork)\b/.test(cmd)) { await loadSessions(); }
+    } catch (err) {
+      el.liveHint.textContent = "command failed: " + String(err.message).slice(0, 70);
     }
   }
 

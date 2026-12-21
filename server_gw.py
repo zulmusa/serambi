@@ -1475,6 +1475,93 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             except Exception as exc:
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 502)
             return
+        if path == "/api/new_session":
+            # A new chat: mint a live session on the gateway for this agent. The
+            # gateway builds the agent on the first prompt; the row appears in the
+            # store with that prompt. cwd/title are optional.
+            body = self._read_json()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            if NO_GATEWAY:
+                self._json({"error": "viewer-only panel: it has no gateway to create sessions"}, 409)
+                return
+            bridge = bridge_for(agent)
+            if not bridge.ready.wait(timeout=60):
+                self._json({"error": "no gateway for agent '%s'" % agent}, 503)
+                return
+            # No `source` here: this gateway rejects the key with 4001 invalid_params
+            # (fields: ["source"]) and stamps the session source itself. A bare
+            # session.create is the form that works — verified against the live
+            # gateway: `session.create` with {} returns a session_id.
+            params = {}
+            if body.get("cwd"):
+                params["cwd"] = str(body["cwd"])
+            if body.get("title"):
+                params["title"] = str(body["title"])
+            try:
+                res = bridge.rpc("session.create", **params) or {}
+            except Exception as exc:
+                self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 502)
+                return
+            sid = res.get("session_id") or res.get("stored_session_id")
+            self._json({"ok": bool(sid), "session_id": sid, "agent": agent})
+            return
+        if path == "/api/slash":
+            # Slash-command completion for the composer: the gateway's own
+            # completer, so the list cannot drift from what the agent accepts.
+            body = self._read_json()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            text = str(body.get("text") or "")
+            sid = str(body.get("session_id") or "")
+            if NO_GATEWAY:
+                self._json({"items": []})
+                return
+            bridge = bridge_for(agent)
+            if not bridge.ready.wait(timeout=20):
+                self._json({"items": []})
+                return
+            params = {"text": text}
+            if sid:
+                params["session_id"] = sid
+            try:
+                res = bridge.rpc("complete.slash", **params) or {}
+            except Exception as exc:
+                self._json({"items": [], "error": "%s: %s" % (type(exc).__name__, exc)}, 502)
+                return
+            self._json({"items": (res.get("items") or [])[:60]})
+            return
+        if path == "/api/slash_exec":
+            # Execute a slash command against the session's slash worker, then
+            # hand the text back. prompt.submit does NOT dispatch "/..." itself,
+            # so anything that begins with a slash has to come through here.
+            body = self._read_json()
+            agent = str(body.get("agent") or DEFAULT_AGENT)
+            sid = str(body.get("session_id") or "").strip()
+            cmd = str(body.get("command") or "").strip()
+            if NO_GATEWAY:
+                self._json({"error": "viewer-only panel: no gateway"}, 409)
+                return
+            if not sid or not cmd.startswith("/"):
+                self._json({"error": "session_id and a /command required"}, 400)
+                return
+            bridge = bridge_for(agent)
+            if not bridge.ready.wait(timeout=30):
+                self._json({"error": "no gateway for agent '%s'" % agent}, 503)
+                return
+            try:
+                res = bridge.rpc("slash.exec", session_id=sid, command=cmd) or {}
+            except Exception as exc:
+                msg = str(exc)
+                if "unsupported" in msg.lower():
+                    self._json({"error": msg, "unsupported": True}, 400)
+                else:
+                    self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 502)
+                return
+            out = res.get("output") or res.get("display") or ""
+            if res.get("type") in ("send", "prefill") and res.get("message"):
+                out = out or res["message"]
+            self._json({"ok": True, "output": out, "type": res.get("type"),
+                        "warning": res.get("warning")})
+            return
         if path == "/api/send":
             self._handle_send()
             return
