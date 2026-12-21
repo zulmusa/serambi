@@ -2136,6 +2136,25 @@ window.onerror = function (msg, src, line, col) {
   let slashItems = [];
   let slashIdx = -1;
   let slashSeq = 0;
+  // complete.slash costs ~6s a call on this gateway (skill/bundle lookups), so:
+  // prefetch the full list once, filter it locally for instant response, and
+  // cache every server answer by text. Debounce keeps a fast typist from
+  // stacking requests.
+  const slashCache = new Map();
+  let slashTimer = null;
+  let slashAll = null;
+
+  async function prefetchSlash() {
+    try {
+      const r = await fetch("/api/slash", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "/", agent: agent, session_id: "" }),
+      });
+      const d = await r.json();
+      slashAll = d.items || [];
+      slashCache.set("/", slashAll);
+    } catch { /* menu still works, just slower */ }
+  }
 
   function hideSlash() {
     if (!el.slashMenu) return;
@@ -2165,22 +2184,50 @@ window.onerror = function (msg, src, line, col) {
     if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
   }
 
-  async function updateSlash() {
-    const v = el.input.value;
-    const m = v.match(/(?:^|\s)(\/[^\s]*)$/);
-    if (!m) { hideSlash(); return; }
-    const seq = ++slashSeq;
+  function localSlash(q) {
+    if (!slashAll) return null;
+    const needle = q.slice(1).toLowerCase();
+    const hit = slashAll.filter((it) => String(it.text || "").toLowerCase().startsWith(needle));
+    return hit.length ? hit.slice(0, 8) : null;
+  }
+
+  async function fetchSlash(q, seq) {
     try {
       const r = await fetch("/api/slash", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: m[1], agent: agent, session_id: current || "" }),
+        body: JSON.stringify({ text: q, agent: agent, session_id: current || "" }),
       });
       const d = await r.json();
       if (seq !== slashSeq) return;             // a newer keystroke won
-      slashItems = (d.items || []).slice(0, 8);
+      const items = (d.items || []).slice(0, 8);
+      slashCache.set(q, items);
+      slashItems = items;
       slashIdx = slashItems.length ? 0 : -1;
       renderSlash();
     } catch { /* menu is a convenience; typing still works */ }
+  }
+
+  function updateSlash() {
+    const v = el.input.value;
+    const m = v.match(/(?:^|\s)(\/[^\s]*)$/);
+    if (!m) { hideSlash(); return; }
+    const q = m[1];
+    // A trailing space means the argument stage (/title , /model ); let the
+    // server answer those; a bare /token filters locally and instantly.
+    const argStage = q !== "/" && /\s$/.test(v);
+    if (!argStage && q === "/" && slashAll) {
+      slashItems = slashAll.slice(0, 8); slashIdx = 0; renderSlash(); return;
+    }
+    const cached = slashCache.get(q);
+    if (cached) { slashItems = cached; slashIdx = cached.length ? 0 : -1; renderSlash(); }
+    else {
+      const local = argStage ? null : localSlash(q);
+      if (local) { slashItems = local; slashIdx = 0; renderSlash(); }
+    }
+    if (argStage) return;                      // args need the server; skip debounce churn
+    clearTimeout(slashTimer);
+    const seq = ++slashSeq;
+    slashTimer = setTimeout(() => { if (cached === undefined) fetchSlash(q, seq); }, 220);
   }
 
   function pickSlash(it) {
@@ -2197,6 +2244,7 @@ window.onerror = function (msg, src, line, col) {
     autoGrow();
     el.input.focus();
   }
+  prefetchSlash();
   el.refresh.addEventListener("click", () => {
     loadSessions();
     if (current) refreshNow(current, "");
