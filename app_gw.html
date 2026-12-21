@@ -13,6 +13,9 @@
 <meta name="apple-mobile-web-app-title" content="Awang" />
 <meta name="theme-color" content="#0b0e13" />
 <style>
+  /* Theme catalog, mirroring Trading Universe's curated set: four light
+     palettes (each with its own accent) and two darks. The id is what
+     <html data-theme="…"> carries; mode is what light-only rules key off. */
   :root{
     color-scheme: dark;
     --bg:#0b0e13; --panel:#12161d; --panel2:#171c25; --raise:#1c2230;
@@ -21,11 +24,47 @@
     --shadow:0 6px 24px rgba(0,0,0,.35);
     --radius:14px;
   }
-  html[data-theme="light"]{
+  /* Midnight — the existing dark, unchanged. */
+  html[data-theme="dark"]{ color-scheme: dark; }
+  /* Slate Dark — softer charcoal-blue (TU's dark-slate). */
+  html[data-theme="dark-slate"]{
+    color-scheme: dark;
+    --bg:#131922; --panel:#18202c; --panel2:#1d2635; --raise:#232e40;
+    --text:#e6edf6; --muted:#94a3b5; --border:#2b3646;
+    --accent:#38bdf8; --accent2:#0ea5e9;
+    --shadow:0 6px 24px rgba(0,0,0,.40);
+  }
+  /* Daylight Crisp — high-contrast white & slate, teal accent. */
+  html[data-theme="light-daylight"]{
     color-scheme: light;
-    --bg:#f4f6f9; --panel:#ffffff; --panel2:#ffffff; --raise:#eef2f7;
-    --text:#101720; --muted:#6b7684; --border:#e3e8ef;
+    --bg:#f4f7fb; --panel:#ffffff; --panel2:#ffffff; --raise:#e9eef4;
+    --text:#0f1720; --muted:#5f6b7a; --border:#dde4ec;
+    --accent:#0f766e; --accent2:#0d5e58; --danger:#dc2626; --live:#16a34a;
     --shadow:0 6px 20px rgba(16,24,40,.10);
+  }
+  /* Warm Paper — anti-glare cream, burnt-sienna accent. */
+  html[data-theme="light-paper"]{
+    color-scheme: light;
+    --bg:#f6f1e7; --panel:#fffdf8; --panel2:#fffdf8; --raise:#efe7d8;
+    --text:#221d17; --muted:#6f6557; --border:#e2d8c4;
+    --accent:#9a4f1b; --accent2:#7f3f12; --danger:#b91c1c; --live:#15803d;
+    --shadow:0 6px 20px rgba(60,40,10,.12);
+  }
+  /* Sage Desk — soft mineral-mint, deep green accent. */
+  html[data-theme="light-sage"]{
+    color-scheme: light;
+    --bg:#eef4f0; --panel:#fbfdfb; --panel2:#f7fbf8; --raise:#e2ebe5;
+    --text:#13241e; --muted:#56675f; --border:#d3dfd8;
+    --accent:#146c54; --accent2:#0f5945; --danger:#b91c1c; --live:#15803d;
+    --shadow:0 6px 20px rgba(15,40,30,.10);
+  }
+  /* Sandstone — warm alabaster & stone, steel-blue accent. */
+  html[data-theme="light-sand"]{
+    color-scheme: light;
+    --bg:#f2efe9; --panel:#fcfbf8; --panel2:#f8f6f1; --raise:#e9e5db;
+    --text:#1e2228; --muted:#62676f; --border:#dcd7ca;
+    --accent:#1d5d8a; --accent2:#164a6e; --danger:#b91c1c; --live:#15803d;
+    --shadow:0 6px 20px rgba(30,30,20,.11);
   }
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
@@ -189,7 +228,7 @@
     background:rgba(0,0,0,.22); padding:9px 11px; border-radius:9px; overflow-x:auto;
     margin:.4em 0; font-size:12.5px; line-height:1.45;
   }
-  html[data-theme="light"] .msg.role-user .text pre{background:rgba(0,0,0,.14)}
+  html[data-mode="light"] .msg.role-user .text pre{background:rgba(0,0,0,.14)}
   .msg .text code{
     font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px;
     background:rgba(127,127,127,.16); padding:1px 5px; border-radius:5px;
@@ -222,7 +261,7 @@
   .approval .ap-cmd{font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px;
     background:rgba(0,0,0,.28); border-radius:7px; padding:6px 8px; margin:6px 0;
     white-space:pre-wrap; overflow-x:auto; max-height:170px}
-  html[data-theme="light"] .approval .ap-cmd{background:rgba(0,0,0,.06)}
+  html[data-mode="light"] .approval .ap-cmd{background:rgba(0,0,0,.06)}
   .approval .ap-btns{display:flex; flex-wrap:wrap; gap:6px; margin-top:9px}
   .approval button{border:1px solid var(--border); background:var(--raise); color:var(--text);
     border-radius:8px; padding:6px 11px; font-size:12px; cursor:pointer; font-weight:600}
@@ -570,6 +609,20 @@
     color:var(--accent); display:block; margin-bottom:4px}
   .slash-out .s-body :first-child{margin-top:0}
   .slash-out .s-body :last-child{margin-bottom:0}
+
+  /* theme picker: one row per theme with its palette swatches */
+  .th-list{display:flex; flex-direction:column; gap:4px; padding:0 2px 8px}
+  .th-item{
+    display:flex; align-items:center; gap:9px; width:100%; text-align:left;
+    background:transparent; color:var(--text); border:1px solid transparent;
+    border-radius:9px; padding:7px 8px; font:inherit; font-size:12.5px; cursor:pointer;
+  }
+  .th-item:hover{background:var(--raise)}
+  .th-item.on{border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent)}
+  .th-item .th-name{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .th-item .th-mode{font-size:9.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+  .th-sw{display:flex; flex:0 0 auto; border-radius:5px; overflow:hidden; border:1px solid var(--border)}
+  .th-sw i{width:9px; height:16px; display:block}
 </style>
 </head>
 <body>
@@ -670,10 +723,7 @@ window.onerror = function (msg, src, line, col) {
         <button class="theme-toggle" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
         <div class="settings-menu hidden" id="settingsMenu">
           <div class="sm-head">Theme</div>
-          <div class="sm-seg">
-            <button class="sm-seg-btn" id="themeDarkOpt">Dark</button>
-            <button class="sm-seg-btn" id="themeLightOpt">Light</button>
-          </div>
+          <div class="th-list" id="themeList" role="radiogroup" aria-label="Theme"></div>
           <div class="sm-head">Connection</div>
           <button class="sm-row-btn" id="changeAddress">Network address…</button>
           <div class="sm-note" id="smNote"></div>
@@ -729,7 +779,7 @@ window.onerror = function (msg, src, line, col) {
     replyBar: $("#replyBar"), rbWho: $("#rbWho"), rbText: $("#rbText"), rbCancel: $("#rbCancel"),
     selPop: $("#selPop"), selReply: $("#selReply"), refresh: $("#refresh"),
     themeBtn: $("#settingsBtn"), settingsMenu: $("#settingsMenu"),
-    themeDarkOpt: $("#themeDarkOpt"), themeLightOpt: $("#themeLightOpt"),
+    themeList: $("#themeList"),
     changeAddress: $("#changeAddress"), smNote: $("#smNote"),
     conn: $("#conn"), connDot: $("#connDot"), liveHint: $("#liveHint"),
     search: $("#search"), agentSel: $("#agentSel"),
@@ -2414,14 +2464,70 @@ window.onerror = function (msg, src, line, col) {
   function lsSet(k, v) {
     try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ }
   }
-  function applyTheme(t) {
-    document.documentElement.dataset.theme = t;
-    lsSet(THEME_KEY, t);
-    if (el.themeDarkOpt) el.themeDarkOpt.classList.toggle("on", t === "dark");
-    if (el.themeLightOpt) el.themeLightOpt.classList.toggle("on", t === "light");
+  // Theme catalog — the same curated set as Trading Universe: four light
+  // palettes (each with its own accent) and two darks. `mode` drives the
+  // light-only rules; `id` is what <html data-theme> carries.
+  const THEMES = [
+    { id: "dark",           label: "Midnight",       mode: "dark",  metaColor: "#0b0e13",
+      swatches: ["#0b0e13", "#12161d", "#2aabee", "#e9eef7"] },
+    { id: "dark-slate",     label: "Slate Dark",     mode: "dark",  metaColor: "#131922",
+      swatches: ["#131922", "#18202c", "#38bdf8", "#e6edf6"] },
+    { id: "light-daylight", label: "Daylight Crisp", mode: "light", metaColor: "#f4f7fb",
+      swatches: ["#f4f7fb", "#ffffff", "#0f766e", "#0f1720"] },
+    { id: "light-paper",    label: "Warm Paper",     mode: "light", metaColor: "#f6f1e7",
+      swatches: ["#f6f1e7", "#fffdf8", "#9a4f1b", "#221d17"] },
+    { id: "light-sage",     label: "Sage Desk",      mode: "light", metaColor: "#eef4f0",
+      swatches: ["#eef4f0", "#fbfdfb", "#146c54", "#13241e"] },
+    { id: "light-sand",     label: "Sandstone",      mode: "light", metaColor: "#f2efe9",
+      swatches: ["#f2efe9", "#fcfbf8", "#1d5d8a", "#1e2228"] },
+  ];
+  const THEME_IDS = new Set(THEMES.map((t) => t.id));
+  function themeMeta(id) { return THEMES.find((t) => t.id === id) || THEMES[0]; }
+  function normaliseTheme(t) {
+    // "light" is the pre-catalog value still sitting in some localStorage.
+    if (t === "light") return "light-daylight";
+    return THEME_IDS.has(t) ? t : "";
   }
+
+  function renderThemeList() {
+    if (!el.themeList) return;
+    el.themeList.innerHTML = "";
+    THEMES.forEach((t) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "th-item";
+      b.dataset.theme = t.id;
+      b.setAttribute("role", "radio");
+      b.title = t.label + " — " + t.mode;
+      b.innerHTML = '<span class="th-sw" aria-hidden="true">' +
+          t.swatches.map((c) => '<i style="background:' + c + '"></i>').join("") +
+        '</span><span class="th-name">' + esc(t.label) + '</span>' +
+        '<span class="th-mode">' + t.mode + '</span>';
+      b.addEventListener("click", () => applyTheme(t.id));
+      el.themeList.appendChild(b);
+    });
+  }
+
+  function applyTheme(id) {
+    const src = normaliseTheme(id) || "dark";
+    const meta = themeMeta(src);
+    document.documentElement.dataset.theme = meta.id;
+    document.documentElement.dataset.mode = meta.mode;
+    lsSet(THEME_KEY, meta.id);
+    const mc = document.querySelector('meta[name="theme-color"]');
+    if (mc) mc.setAttribute("content", meta.metaColor);
+    if (el.themeList) {
+      el.themeList.querySelectorAll(".th-item").forEach((b) => {
+        const on = b.dataset.theme === meta.id;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    }
+  }
+
+  renderThemeList();
   applyTheme(lsGet(THEME_KEY)
-    || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+    || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light-daylight" : "dark"));
   function setMenu(open) {
     if (!el.settingsMenu) return;
     el.settingsMenu.classList.toggle("hidden", !open);
@@ -2446,8 +2552,6 @@ window.onerror = function (msg, src, line, col) {
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") setMenu(false);
   });
-  if (el.themeDarkOpt) el.themeDarkOpt.addEventListener("click", () => applyTheme("dark"));
-  if (el.themeLightOpt) el.themeLightOpt.addEventListener("click", () => applyTheme("light"));
   if (el.changeAddress) el.changeAddress.addEventListener("click", () => {
     setMenu(false);
     // The page cannot change its own origin; the shell owns the address. Ask it.
