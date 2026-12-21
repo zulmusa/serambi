@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="Serambi"
 BUNDLE_ID="dev.serambi.app"
-VERSION="0.1.3"
+VERSION="0.1.4"
 TITLE="Serambi"
 
 BUILD="build"
@@ -70,7 +70,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleVersion</key><string>5</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
