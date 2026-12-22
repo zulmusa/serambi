@@ -46,8 +46,8 @@ See [docs/platforms.md](docs/platforms.md).
 
 | For | Get | What it is |
 | --- | --- | --- |
-| **Android tablet or phone** | [Serambi-0.1.4-android.apk](https://github.com/zulmusa/serambi/releases/latest) | the full app — own icon, no browser chrome |
-| **Mac** | [Serambi-0.1.4-macOS.dmg](https://github.com/zulmusa/serambi/releases/latest) | a desktop app — Dock icon, own window, Settings |
+| **Android tablet or phone** | [Serambi-0.1.5-android.apk](https://github.com/zulmusa/serambi/releases/latest) | the full app — own icon, no browser chrome |
+| **Mac** | [Serambi-0.1.5-macOS.dmg](https://github.com/zulmusa/serambi/releases/latest) | a desktop app — Dock icon, own window, Settings |
 | **The panel itself** | *no download* | two files in this repo: clone it and run `./scripts/install.sh` |
 
 Both downloads are **clients**. They need a panel running on a machine you
@@ -71,6 +71,13 @@ tables, images and video, a live turn streaming in, approval cards you can answe
 and a reply arrow on every bubble. The agent picker, the model chip and the
 thinking-level control are in the same screen — because switching which agent or
 model you are talking to should not mean finding a different app.
+
+A turn running **anywhere** — started from the desktop app, the CLI or a cron job —
+shows up as a live badge in the top bar with what it is doing and how long it has
+been going (an amber *no heartbeat* when the turn's lease stops renewing, so a
+hung turn never looks like progress), and opens for live streaming when you click
+it. Each session row in the sidebar carries how long ago it was last active
+(`now`, `13h`, `1d`), right-aligned beside the message count.
 
 **Alerts are opt-in.** The 🔔 button at the foot of the sidebar asks the browser
 for notification permission; after that you get a notification when a reply is
@@ -361,7 +368,7 @@ says how to prove which layer is at fault before changing anything.
 ## Android app
 
 A 45 KB WebView shell, built with the SDK tools directly — no Gradle, no
-network. Download `Serambi-0.1.4-android.apk` from
+network. Download `Serambi-0.1.5-android.apk` from
 [Releases](https://github.com/zulmusa/serambi/releases/latest) if you just want
 the app.
 
@@ -388,7 +395,7 @@ A real `.app` for the desk: own Dock icon, own window and menu bar, no browser
 chrome. 980 KB, built from `native/` with the Xcode command line tools — no
 Xcode project, no signing identity required.
 
-Download `Serambi-0.1.4-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
+Download `Serambi-0.1.5-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
 and drag the app to Applications. It is ad-hoc signed rather than notarised, so
 macOS blocks the first launch — allow it once in **System Settings ▸ Privacy &
 Security ▸ Open Anyway**, or clear the flag with
