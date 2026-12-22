@@ -2048,14 +2048,18 @@ window.onerror = function (msg, src, line, col) {
     // for logs ("waiting for provider response (streaming)"). Translate the
     // known ones into what a reader actually wants to know, and fall back to
     // the raw text rather than inventing a phase we cannot prove.
-    const raw = ((live && live.activity) || "").trim().toLowerCase();
+    const shown = ((live && live.activity) || "").trim();
+    const raw = shown.toLowerCase();
     if (!raw || raw.indexOf("starting") === 0) return "working";
     if (raw.indexOf("provider") >= 0 || raw.indexOf("stream") >= 0) return "writing reply";
-    if (raw.indexOf("tool") >= 0) return "running a tool";
+    // "tool completed: browser_exec (7.7s)" — the tool's name is the useful
+    // part. The completion verb is implied: the turn is still running.
+    const t = shown.match(/tool\s+(?:completed|started|running)\s*:\s*([A-Za-z0-9_.-]+)/i);
+    if (t) return "ran " + t[1];
+    if (raw.indexOf("tool") >= 0) return "using a tool";
     if (raw.indexOf("think") >= 0 || raw.indexOf("reason") >= 0) return "thinking";
     if (raw.indexOf("compress") >= 0) return "condensing history";
-    const t = ((live && live.activity) || "").trim();
-    return t.endsWith("…") ? t.slice(0, -1) : t;
+    return shown.endsWith("…") ? shown.slice(0, -1) : shown;
   }
 
   function renderBusy() {
