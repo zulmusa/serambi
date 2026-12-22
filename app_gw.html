@@ -294,6 +294,13 @@
   }
   .chat-item.active .t{font-weight:600; color:var(--text)}
   .chat-item .c{font-size:11px; color:var(--muted); display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+  /* The age is the thing a reader scans for, so it is pinned to the right of
+     the meta line and tabular, giving a clean column down the whole list. */
+  .chat-item .age{
+    margin-left:auto; flex:0 0 auto; font-variant-numeric:tabular-nums;
+    color:var(--muted); opacity:.85; cursor:help;
+  }
+  .chat-item.active .age{color:var(--accent); opacity:.9}
   .badge{
     font-size:10px; font-weight:500; padding:1px 6px; border-radius:6px;
     border:1px solid var(--border); color:var(--muted); line-height:1.4;
@@ -1365,6 +1372,24 @@ window.onerror = function (msg, src, line, col) {
     const one = String(s || "").replace(/\s+/g, " ").trim();
     return one.length > n ? one.slice(0, n) + "…" : one;
   }
+  // The desktop's own age format, so the two sidebars agree: "now" under a
+  // minute, then Nm / Nh / Nd, floored. The exact timestamp goes in the title
+  // attribute — a relative age answers "is this recent?", hover answers "when?".
+  function ageShort(ts) {
+    if (!ts) return "";
+    const secs = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+    if (secs < 60) return "now";
+    if (secs < 3600) return Math.floor(secs / 60) + "m";
+    if (secs < 86400) return Math.floor(secs / 3600) + "h";
+    return Math.floor(secs / 86400) + "d";
+  }
+
+  function ageTitle(ts) {
+    if (!ts) return "";
+    const d = new Date(ts * 1000);
+    return d.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+  }
+
   // A session row is ~one line, so the lease's description is shortened to a
   // verb phrase: "waiting for provider response (streaming)" -> "streaming reply".
   function busyShort(s) {
@@ -2606,11 +2631,15 @@ window.onerror = function (msg, src, line, col) {
                   : "";
       const ws = s.cwd && !/^\/(Users|home)\/[^\/]+\/?$/.test(s.cwd)
         ? '<span class="badge">' + esc(s.cwd.split("/").pop()) + "</span>" : "";
+      const age = ageShort(s.last_active || s.started_at);
       d.innerHTML = '<span class="t">' + esc(s.title || "(untitled)") + "</span>"
         + '<span class="c">'
         + (s.running ? '<span class="live-dot"></span><span class="live-txt">'
               + esc(busyShort(s)) + "</span>" : "")
-        + badge + ws + "<span>" + (s.count || 0) + " msgs</span></span>";
+        + badge + ws
+        + (age ? '<span class="age" title="Last active ' + esc(ageTitle(s.last_active || s.started_at))
+              + '">' + esc(age) + "</span>" : "")
+        + "<span>" + (s.count || 0) + " msgs</span></span>";
       d.addEventListener("click", () => openSession(s.id));
       return d;
     };
