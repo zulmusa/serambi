@@ -351,6 +351,43 @@
     margin-left:auto; font-size:11.5px; color:var(--accent); font-weight:500;
     display:flex; gap:8px; align-items:center; white-space:nowrap; font-variant-numeric:tabular-nums;
   }
+  /* The turn indicator. It answers one question — "is it working right now?" —
+     so it earns permanent space in the top bar rather than appearing only once
+     a reply starts streaming. Colour is the first signal: accent while the
+     agent is active, amber when the heartbeat has lapsed (stalled or dead). */
+  #busy{
+    flex:0 0 auto; display:none; align-items:center; gap:7px; padding:4px 11px 4px 8px;
+    border-radius:999px; font-size:11.5px; font-weight:550; white-space:nowrap;
+    border:1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    background:color-mix(in srgb, var(--accent) 12%, var(--raise));
+    color:var(--accent); max-width:38vw; overflow:hidden;
+  }
+  #busy.on{display:flex}
+  #busy.stale{
+    border-color:color-mix(in srgb, #d29922 55%, var(--border));
+    background:color-mix(in srgb, #d29922 14%, var(--raise)); color:#d29922;
+  }
+  #busy .busy-txt{
+    min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font-weight:500; color:var(--text); opacity:.9;
+  }
+  #busy .busy-clock{font-variant-numeric:tabular-nums; opacity:.85; font-size:11px}
+  /* Three dots that step rather than a spinner: it reads as "working" at a
+     glance and does not spin at 60fps in a corner of the eye all day. */
+  .dots{display:inline-flex; gap:2.5px; flex:0 0 auto}
+  .dots i{
+    width:4px; height:4px; border-radius:50%; background:currentColor; opacity:.35;
+    animation:dotPulse 1.25s ease-in-out infinite;
+  }
+  .dots i:nth-child(2){animation-delay:.16s}
+  .dots i:nth-child(3){animation-delay:.32s}
+  @keyframes dotPulse{
+    0%,72%,100%{opacity:.28; transform:scale(.85)}
+    28%{opacity:1; transform:scale(1.15)}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .dots i{animation:none; opacity:.75}
+  }
 
   /* settings menu */
   .settings-wrap{position:relative; flex:0 0 auto}
@@ -932,6 +969,12 @@
        title instead of being squeezed to "asai/deepseek-v4…". */
     .topbar{flex-wrap:wrap; padding-bottom:8px; row-gap:6px}
     .model-chip{order:10; flex:0 0 auto; max-width:100%; font-size:11px}
+    /* Phone: the badge must win the space it needs, the title can shrink. The
+       step/tool tally moves to the chip row, so the badge is not boxed in. */
+    #chatTitle{flex:1 1 0; min-width:0}
+    #busy{max-width:none; font-size:11px; padding:3px 9px 3px 7px}
+    #busy .busy-clock{font-size:10.5px}
+    #status{order:11; flex:0 0 auto; font-size:10.5px; margin-left:0}
     .model-sheet{align-items:flex-end; padding:0}
     .ms-card{width:100%; max-height:82vh; border-radius:20px 20px 0 0; border-bottom:0}
     #scrollBottomBtn{right:14px; bottom:96px}
@@ -1038,6 +1081,11 @@ window.onerror = function (msg, src, line, col) {
       </button>
       <div id="chatTitle">Select a session</div>
       <button id="modelBtn" class="model-chip hidden" title="Model for this session"></button>
+      <div id="busy" title="The agent is working on this conversation">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="busy-txt">working</span>
+        <span class="busy-clock"></span>
+      </div>
       <div id="status"></div>
       <div class="find">
         <button class="icon-btn" id="findBtn" title="Search this conversation (⌘F)" aria-label="Search in conversation">
@@ -1116,7 +1164,7 @@ window.onerror = function (msg, src, line, col) {
   const $ = (s) => document.querySelector(s);
   const el = {
     messages: $("#messages"), input: $("#input"), send: $("#send"), stop: $("#stop"),
-    chatList: $("#chatList"), chatTitle: $("#chatTitle"), status: $("#status"),
+    chatList: $("#chatList"), chatTitle: $("#chatTitle"), status: $("#status"), busy: $("#busy"),
     replyBar: $("#replyBar"), rbWho: $("#rbWho"), rbText: $("#rbText"), rbCancel: $("#rbCancel"),
     selPop: $("#selPop"), selReply: $("#selReply"), refresh: $("#refresh"),
     themeBtn: $("#settingsBtn"), settingsMenu: $("#settingsMenu"),
@@ -1260,6 +1308,10 @@ window.onerror = function (msg, src, line, col) {
                             + "&agent=" + encodeURIComponent(agent));
       const d = await r.json();
       if (d.error || current !== sid) return;
+      // Live state is checked on EVERY tick, before the transcript comparison:
+      // a running turn often produces no new rows for minutes, and that silence
+      // is exactly when the reader needs to know it is still alive.
+      watchLive(d.live);
       const now = d.count + ":" + d.last;
       if (!sig) { sig = now; return; }        // baseline established by the open
       if (now === sig) return;
@@ -1313,6 +1365,17 @@ window.onerror = function (msg, src, line, col) {
     const one = String(s || "").replace(/\s+/g, " ").trim();
     return one.length > n ? one.slice(0, n) + "…" : one;
   }
+  // A session row is ~one line, so the lease's description is shortened to a
+  // verb phrase: "waiting for provider response (streaming)" -> "streaming reply".
+  function busyShort(s) {
+    const raw = String((s && s.live && s.live.activity) || "").toLowerCase();
+    if (!raw || raw.indexOf("starting") === 0) return "working…";
+    if (raw.indexOf("provider") >= 0 || raw.indexOf("stream") >= 0) return "streaming…";
+    if (raw.indexOf("tool") >= 0) return "using a tool…";
+    if (raw.indexOf("compress") >= 0) return "compressing…";
+    return "working…";
+  }
+
   function preview(s, n) {
     return snippet(String(s || "")
       .replace(/```[a-zA-Z]*\n?/g, "").replace(/\*\*/g, "")
@@ -1970,6 +2033,83 @@ window.onerror = function (msg, src, line, col) {
     if (t) { clearTimeout(t); liveTimer.set(bubble, null); }
   }
 
+  // ---- busy badge: "is the agent working?" answered from the server, not guessed
+  // The three states a reader can act on, in the order they matter:
+  //   working  — a turn is live and its lease is being renewed
+  //   stalled  — the lease lapsed: the turn died or hung, which is different
+  //              from slow, and must not look like progress forever
+  //   idle     — nothing running
+  let busyState = null;      // last payload from the server
+  let busySince = 0;         // ms epoch the turn started, for a local tick
+  let busyTick = null;
+
+  function describeBusy(live) {
+    // Hermes records its own description in the session row, but it is written
+    // for logs ("waiting for provider response (streaming)"). Translate the
+    // known ones into what a reader actually wants to know, and fall back to
+    // the raw text rather than inventing a phase we cannot prove.
+    const raw = ((live && live.activity) || "").trim().toLowerCase();
+    if (!raw || raw.indexOf("starting") === 0) return "working";
+    if (raw.indexOf("provider") >= 0 || raw.indexOf("stream") >= 0) return "writing reply";
+    if (raw.indexOf("tool") >= 0) return "running a tool";
+    if (raw.indexOf("think") >= 0 || raw.indexOf("reason") >= 0) return "thinking";
+    if (raw.indexOf("compress") >= 0) return "condensing history";
+    const t = ((live && live.activity) || "").trim();
+    return t.endsWith("…") ? t.slice(0, -1) : t;
+  }
+
+  function renderBusy() {
+    const live = busyState;
+    const on = !!(live && live.running);
+    el.busy.classList.toggle("on", on);
+    if (!on) {
+      el.busy.classList.remove("stale");
+      // Blank the label too: a hidden element keeps its old text, and the next
+      // turn would flash the previous turn's phase for a frame.
+      el.busy.querySelector(".busy-txt").textContent = "";
+      el.busy.querySelector(".busy-clock").textContent = "";
+      if (busyTick) { clearInterval(busyTick); busyTick = null; }
+      return;
+    }
+    // The lease is granted in ~9-10 minute chunks and renewed as the turn makes
+    // progress, so it only runs low when the holder has stopped renewing —
+    // a hung turn, not a slow one. Say so instead of pulsing on forever, which
+    // is exactly the "stuck or just slow?" doubt this badge exists to settle.
+    const beat = typeof live.beat_in_s === "number" ? live.beat_in_s : null;
+    const stale = beat !== null && beat < 60;
+    el.busy.classList.toggle("stale", stale);
+    el.busy.querySelector(".busy-txt").textContent = stale ? "no heartbeat" : describeBusy(live);
+    el.busy.title = (stale
+      ? "The turn stopped renewing its lease — it may have died or hung"
+      : "The agent is working on this conversation") + " · tap for details";
+    if (!busyTick) {
+      busyTick = setInterval(paintBusyClock, 1000);
+      paintBusyClock();
+    }
+  }
+
+  function paintBusyClock() {
+    if (!busyState || !busyState.running) { el.busy.querySelector(".busy-clock").textContent = ""; return; }
+    const started = (busyState.since || 0) * 1000;
+    const secs = started ? Math.floor((Date.now() - started) / 1000) : Math.floor(busyState.elapsed_s || 0);
+    const mmss = Math.max(0, Math.floor(secs / 60)) + ":" + String(Math.max(0, secs % 60)).padStart(2, "0");
+    el.busy.querySelector(".busy-clock").textContent = mmss;
+  }
+
+  function setBusy(live) {
+    busyState = live || null;
+    renderBusy();
+  }
+
+  // Ask the server, once per poll, and join a running turn the first time it is
+  // seen — a turn started on the desktop used to stay invisible here until its
+  // reply landed.
+  function watchLive(live) {
+    const was = !!(busyState && busyState.running);
+    setBusy(live);
+    if (live && live.running && !was && current && !liveES && inflight === 0) attachLive(current, true);
+  }
+
   // ---- live activity card: what it is doing, for how long, which tools ran
   let liveStart = 0, liveTick = null, liveToolCount = 0, typicalMs = null, liveStep = 0;
 
@@ -1985,11 +2125,18 @@ window.onerror = function (msg, src, line, col) {
   function tickClock() {
     const secs = Math.floor((performance.now() - liveStart) / 1000);
     const mmss = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
-    const parts = [mmss];
-    if (typicalMs) parts.push("usually ~" + Math.round(typicalMs / 1000) + "s");
+    // The badge already shows how long the turn has run, measured from the
+    // store, so repeating a second (different) clock here reads as a bug. Keep
+    // this line for what the badge cannot know: progress and tool traffic.
+    const busy = el.busy.classList.contains("on");
+    const parts = [];
+    if (!busy) parts.push(mmss);                       // badge is off: this is the only clock
+    if (typicalMs && !busy) parts.push("usually ~" + Math.round(typicalMs / 1000) + "s");
     if (liveStep) parts.push("step " + liveStep);
     if (liveToolCount) parts.push(liveToolCount + (liveToolCount === 1 ? " tool" : " tools"));
-    el.status.textContent = "● " + parts.join("  ·  ");
+    // Never render two different elapsed times side by side — the reader reads
+    // that as a bug, and one of the two is always wrong.
+    el.status.textContent = parts.length ? (busy ? parts.join("  ·  ") : "● " + parts.join("  ·  ")) : "";
     el.status.style.color = "";
     document.querySelectorAll(".act-time").forEach((n) => { n.textContent = mmss; });
   }
@@ -1998,6 +2145,11 @@ window.onerror = function (msg, src, line, col) {
     if (liveTick) { clearInterval(liveTick); liveTick = null; }
     el.status.textContent = "";
   }
+
+  // A finished send is proof the turn ended, so clear the badge with it rather
+  // than waiting for the next poll to notice. If the turn is genuinely still
+  // running the poll puts the badge straight back.
+  function clearBusy() { setBusy(null); }
 
   function typicalDuration(msgs) {
     const d = [];
@@ -2452,7 +2604,8 @@ window.onerror = function (msg, src, line, col) {
         ? '<span class="badge">' + esc(s.cwd.split("/").pop()) + "</span>" : "";
       d.innerHTML = '<span class="t">' + esc(s.title || "(untitled)") + "</span>"
         + '<span class="c">'
-        + (s.running ? '<span class="live-dot"></span><span class="live-txt">working…</span>' : "")
+        + (s.running ? '<span class="live-dot"></span><span class="live-txt">'
+              + esc(busyShort(s)) + "</span>" : "")
         + badge + ws + "<span>" + (s.count || 0) + " msgs</span></span>";
       d.addEventListener("click", () => openSession(s.id));
       return d;
@@ -2512,9 +2665,12 @@ window.onerror = function (msg, src, line, col) {
         });
         el.messages.scrollTop = el.messages.scrollHeight;
       }
-      // If a turn is already running anywhere, join it.
-      if (d.running) attachLive(id);
-      else { detachLive(); el.liveHint.textContent = ""; }
+      // If a turn is already running anywhere, join it. `d.running` covers a
+      // turn this gateway brokered; the lease in `d.live` covers one started by
+      // the desktop, the CLI or a cron run, which used to open as if idle.
+      setBusy(d.live || (d.running ? { running: true } : null));
+      if (d.running || (d.live && d.live.running)) attachLive(id, true);
+      else { detachLive(); setBusy(null); el.liveHint.textContent = ""; }
     } catch (err) {
       el.chatTitle.textContent = "Open failed";
       el.messages.innerHTML = '<div class="empty"><b>Could not open session</b><span>' + esc(err.message) + "</span></div>";
@@ -2524,14 +2680,19 @@ window.onerror = function (msg, src, line, col) {
   /* ---------- live attach: watch a turn started anywhere ---------- */
   function detachLive() {
     if (liveES) { liveES.close(); liveES = null; }
+    // Leaving a turn also means leaving its timer and its counters behind.
+    if (liveTick) { clearInterval(liveTick); liveTick = null; }
+    el.status.textContent = "";
+    liveStep = 0; liveToolCount = 0;
   }
 
-  function attachLive(id) {
+  function attachLive(id, joined) {
     detachLive();
-    const bubble = addLiveBubble("A turn is running");
+    const bubble = addLiveBubble(joined ? "This turn is running" : "A turn is running");
     let acc = "";
     startClock();
-    el.liveHint.textContent = "watching a live turn";
+    el.liveHint.textContent = joined ? "watching a turn started elsewhere" : "watching a live turn";
+    setBusy(Object.assign({ running: true }, busyState || {}));
     liveES = new EventSource("/api/stream?session=" + encodeURIComponent(id));
     liveES.onmessage = (e) => {
       let ev;
@@ -2565,6 +2726,7 @@ window.onerror = function (msg, src, line, col) {
         const row = bubble.closest(".msg");
         if (row) row.remove();
         detachLive();
+        clearBusy();
         el.liveHint.textContent = "";
         notify("Reply ready", acc || "The turn finished.", "done-" + id);
         openSession(id);           // pull the settled transcript
@@ -2573,6 +2735,7 @@ window.onerror = function (msg, src, line, col) {
         stopClock();
         bubble.innerHTML = '<div class="text" style="color:var(--danger)">⚠️ ' + esc(ev.error) + "</div>";
         detachLive();
+        clearBusy();
       } else if (ev.event === "gap") {
         stopClock();
         detachLive(); openSession(id);
@@ -2803,6 +2966,7 @@ window.onerror = function (msg, src, line, col) {
 
     inflight++;
     if (inflight === 1) startClock();
+    setBusy({ running: true, since: Date.now() / 1000, activity: "starting" });
 
     const tmp = { id: "tmp_" + Date.now(), role: "user", text, at: new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}), quote: quote ? { ...quote } : null };
     messages.push(tmp);
@@ -2884,6 +3048,7 @@ window.onerror = function (msg, src, line, col) {
       if (inflight === 0) {
         el.stop.classList.add("hidden");
         stopClock();
+        clearBusy();
       }
       el.input.focus();
     }

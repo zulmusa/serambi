@@ -765,6 +765,78 @@ def session_signature(session_id: str, agent: str | None = None):
         con.close()
 
 
+def session_live(session_id: str, agent: str | None = None) -> dict:
+    """Is a turn running in this session, and what is it doing — from the DB.
+
+    `session.resume(…)[running]` only answers for turns this gateway brokered.
+    A turn started by the desktop app, the CLI, or another surface never appears
+    there, which is exactly the case a viewer needs to see: the reader is told
+    nothing is happening while the agent works.
+
+    The store itself always knows. `session_turn_leases` holds one row per
+    session with an active turn and an `expires_at` the holder keeps pushing
+    forward (plus `last_activity_description` for what it is doing), so an
+    expired lease is a crashed turn, not a running one — check both.
+    """
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{agent_db(agent)}?mode=ro", uri=True, timeout=4)
+        try:
+            now = time.time()
+            row = con.execute(
+                "SELECT holder, acquired_at, expires_at FROM session_turn_leases "
+                "WHERE conversation_id = ?", (session_id,)).fetchone()
+            if not row:
+                return {"running": False}
+            _, acquired, expires = row
+            if not expires or expires <= now:
+                return {"running": False}          # stale lease from a dead turn
+            try:
+                act = con.execute(
+                    "SELECT last_activity_at, last_activity_description FROM sessions "
+                    "WHERE id = ?", (session_id,)).fetchone()
+            except Exception:
+                act = None
+            text = (act[1] or "") if act else ""
+            return {"running": True,
+                    "since": acquired or 0,
+                    "elapsed_s": round(max(0.0, now - (acquired or now)), 1),
+                    "activity": text,
+                    # How long the holder last promised to keep the lease alive.
+                    # When this runs out the turn has stalled or died, so the
+                    # panel can say "no heartbeat" instead of spinning forever.
+                    "beat_in_s": round(max(0.0, expires - now), 1)}
+        finally:
+            con.close()
+    except Exception:
+        return {"running": False}
+
+
+def live_sessions(agent: str | None = None) -> dict:
+    """Every session with an unexpired turn lease, for the sidebar."""
+    import sqlite3
+    out = {}
+    try:
+        con = sqlite3.connect(f"file:{agent_db(agent)}?mode=ro", uri=True, timeout=4)
+        try:
+            now = time.time()
+            for cid, acquired, expires, text in con.execute(
+                    "SELECT l.conversation_id, l.acquired_at, l.expires_at, "
+                    "COALESCE(s.last_activity_description,'') "
+                    "FROM session_turn_leases l "
+                    "LEFT JOIN sessions s ON s.id = l.conversation_id "
+                    "WHERE l.expires_at > ?", (now,)):
+                out[cid] = {"since": acquired or 0,
+                            "elapsed_s": round(max(0.0, now - (acquired or now)), 1),
+                            "activity": text or "",
+                            "beat_in_s": round(max(0.0, expires - now), 1)}
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return out
+
+
 def session_history(session_id: str, limit: int = 4000,
                     agent: str | None = None) -> list:
     """The whole transcript, straight from state.db.
@@ -1215,8 +1287,11 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 return
             try:
                 agent = (q.get("agent") or [DEFAULT_AGENT])[0]
+                # One poll answers both questions the panel needs: has the
+                # transcript changed, and is a turn running right now. Folding
+                # live state in here keeps the phone on one request per tick.
                 self._json(dict(session_signature(sid, agent), session_id=sid,
-                                build=build_id()))
+                                live=session_live(sid, agent), build=build_id()))
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
@@ -1305,10 +1380,16 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 except Exception as exc:
                     # The DB list stands on its own; the gateway adds only live state.
                     sys.stderr.write(f"[chat-ui-gw] live session list failed: {exc}\n")
+            leased = live_sessions(agent)
             seen = set()
             for r in rows:
                 g = live.get(r["id"]) or {}
-                r["running"] = bool(g.get("running"))
+                lease = leased.get(r["id"]) or {}
+                # A lease proves a turn is alive even when this gateway did not
+                # broker it (started from the desktop, the CLI, a cron run).
+                r["running"] = bool(g.get("running")) or bool(lease)
+                if lease:
+                    r["live"] = lease
                 seen.add(r["id"])
             for sid, s in live.items():
                 if sid in seen:
@@ -1489,6 +1570,12 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
             brief.setdefault("provider", _who["provider"])
             _info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             brief["reasoning"] = _info.get("reasoning_effort")
+            # The gateway says "not running" for a turn it did not broker;
+            # the lease does not.
+            _live = session_live(sid, agent)
+            if _live.get("running"):
+                brief["running"] = True
+                brief["live"] = _live
             self._json(brief)
             return
         if path == "/api/history":
