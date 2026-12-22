@@ -90,7 +90,7 @@ panel posts a real system notification through them).
 ### What it is
 
 - a **sidecar**, not an agent — Hermes does the thinking, Serambi shows it
-- **tablet-first**: a 45 KB Android app with its own icon, built without Gradle
+- **tablet-first**: a ~50 KB Android app with its own icon, built without Gradle
 - **self-hosted by default**: loopback until you say otherwise, one shared token,
   and remote access over a private tailnet rather than an open port
 - **honest about state**: it reads Hermes' own `state.db`, so you see the same
@@ -367,7 +367,7 @@ says how to prove which layer is at fault before changing anything.
 
 ## Android app
 
-A 45 KB WebView shell, built with the SDK tools directly — no Gradle, no
+A ~50 KB WebView shell, built with the SDK tools directly — no Gradle, no
 network. Download `Serambi-0.1.5-android.apk` from
 [Releases](https://github.com/zulmusa/serambi/releases/latest) if you just want
 the app.
@@ -392,7 +392,7 @@ panel tells you when a new build is available.
 ## macOS app
 
 A real `.app` for the desk: own Dock icon, own window and menu bar, no browser
-chrome. 980 KB, built from `native/` with the Xcode command line tools — no
+chrome. 1.0 MB, built from `native/` with the Xcode command line tools — no
 Xcode project, no signing identity required.
 
 Download `Serambi-0.1.5-macOS.dmg` from [Releases](https://github.com/zulmusa/serambi/releases/latest)
