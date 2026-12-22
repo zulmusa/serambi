@@ -224,16 +224,64 @@ def set_agent_default(agent: str, model: str, provider: str | None) -> dict:
 
 def session_model(sid: str, agent: str | None = None) -> str | None:
     """The model a session is recorded against, straight from its store."""
+    row = session_record(sid, agent)
+    return (row[0] or None) if row else None
+
+
+def session_record(sid: str, agent: str | None = None):
+    """(model, model_config) for a session, or None.
+
+    One read serves both callers: the panel needs the model AND the provider it
+    was recorded against, and asking the store twice for the same row is waste.
+    """
     import sqlite3
     try:
         con = sqlite3.connect(f"file:{agent_db(agent)}?mode=ro", uri=True, timeout=4)
         try:
-            row = con.execute("SELECT model FROM sessions WHERE id = ?", (sid,)).fetchone()
-            return (row[0] or None) if row else None
+            return con.execute(
+                "SELECT model, model_config FROM sessions WHERE id = ?", (sid,)).fetchone()
         finally:
             con.close()
     except Exception:
         return None
+
+
+def session_identity(sid: str, agent: str | None = None) -> dict:
+    """What the session runs, as provider + model, for a full identifier.
+
+    Three sources, in order of authority: the provider frozen into the session's
+    own model_config when it was created, the catalogue row that owns that model
+    id, and finally the agent's configured default. Without this the panel can
+    only say "asai/..." from the model string itself, which is wrong whenever a
+    provider hands back a bare model name (deepseek-flash) or a local file path.
+    """
+    row = session_record(sid, agent)
+    model = (row[0] or None) if row else None
+    provider = None
+    cfg = row[1] if row else None
+    if cfg:
+        try:
+            doc = json.loads(cfg) if isinstance(cfg, str) else cfg
+            if isinstance(doc, dict):
+                provider = doc.get("provider")
+                if not provider:
+                    route = doc.get("_context_route")
+                    if isinstance(route, dict):
+                        provider = route.get("provider")
+        except Exception:
+            provider = None
+    if not provider and model:
+        try:
+            cat = model_catalogue(agent or DEFAULT_AGENT)
+            for r in (cat.get("rows") or []):
+                if r.get("model") == model:
+                    provider = r.get("provider")
+                    break
+        except Exception:
+            provider = None
+    if not provider:
+        provider = (agent_defaults(agent or DEFAULT_AGENT) or {}).get("provider")
+    return {"model": model, "provider": provider}
 
 
 STATE_DB = os.path.expanduser(os.environ.get("SERAMBI_STATE_DB")
@@ -1410,9 +1458,10 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 if not hist:
                     self._json({"error": "no messages in that session"}, 404)
                     return
+                who = session_identity(sid, agent)
                 self._json({"session_id": sid, "messages": hist, "history": "full",
                             "title": None, "read_only": True,
-                            "model": session_model(sid, agent)})
+                            "model": who["model"], "provider": who["provider"]})
                 return
             try:
                 snap = BRIDGE.rpc("session.resume", session_id=sid)
@@ -1435,7 +1484,9 @@ p.err{opacity:1;color:#ff6b6b;font-weight:600}</style>
                 brief["history"] = "snapshot"
             # What the session is recorded against, so the picker opens on the
             # truth rather than on the agent's default.
-            brief.setdefault("model", session_model(sid))
+            _who = session_identity(sid, agent)
+            brief.setdefault("model", _who["model"])
+            brief.setdefault("provider", _who["provider"])
             _info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             brief["reasoning"] = _info.get("reasoning_effort")
             self._json(brief)

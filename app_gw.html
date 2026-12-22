@@ -926,6 +926,12 @@
       padding:5px 8px;
     }
     .find-box input{flex:1; width:auto; min-width:0}
+    /* The model chip carries a full provider/model identifier, which must stay
+       readable: a truncated model id is useless, while the session title is
+       still recognisable. So on a phone the chip takes its own line under the
+       title instead of being squeezed to "asai/deepseek-v4…". */
+    .topbar{flex-wrap:wrap; padding-bottom:8px; row-gap:6px}
+    .model-chip{order:10; flex:0 0 auto; max-width:100%; font-size:11px}
     .model-sheet{align-items:flex-end; padding:0}
     .ms-card{width:100%; max-height:82vh; border-radius:20px 20px 0 0; border-bottom:0}
     #scrollBottomBtn{right:14px; bottom:96px}
@@ -2231,12 +2237,32 @@ window.onerror = function (msg, src, line, col) {
 
   let catalogue = null;
 
-  function setModelChip(model) {
+  // The full identifier, provider first — "asai/deepseek-v4.1-flash-1214", not
+  // "deepseek-v4.1-flash-1214". Hermes' own ids are inconsistent about this:
+  // some providers namespace the model id already (asai/claude-opus-5), some
+  // hand back a bare name (deepseek-flash), and local models are absolute
+  // filesystem paths. Prefixing blindly would produce "asai/asai/..." and
+  // "custom//Users/...", so the rule is: never double a prefix that is already
+  // there, and never touch a path.
+  function fullModel(provider, model) {
+    if (!model) return "";
+    // A local model is recorded as an absolute path; printing that in a chip
+    // only wastes the width and truncates the part that identifies it.
+    const local = model.startsWith("/") ? model.split("/").filter(Boolean).pop() : "";
+    if (local) return provider ? provider + "/" + local : local;
+    if (!provider) return model;
+    if (model.startsWith(provider + "/")) return model;   // never double a prefix
+    if (model.includes("/")) return model;                // already namespaced
+    return provider + "/" + model;
+  }
+
+  function setModelChip(model, provider) {
     if (!model || !current) { el.modelBtn.classList.add("hidden"); return; }
     el.modelBtn.classList.remove("hidden");
-    el.modelBtn.textContent = model.split("/").pop();
+    const full = fullModel(provider, model);
+    el.modelBtn.textContent = full;
     const lvl = (currentMeta && currentMeta.reasoning) || "";
-    el.modelBtn.title = "Model: " + model + (lvl ? " · thinking " + lvl : "") + " · tap to change";
+    el.modelBtn.title = "Model: " + full + (lvl ? " · thinking " + lvl : "") + " · tap to change";
   }
 
   async function openModelSheet() {
@@ -2302,7 +2328,7 @@ window.onerror = function (msg, src, line, col) {
     });
     const d = await res.json().catch(() => ({ error: res.statusText }));
     el.liveHint.textContent = d.ok
-      ? "Default for " + (agent === "default" ? "default" : agent) + " is now " + model
+      ? "Default for " + (agent === "default" ? "default" : agent) + " is now " + fullModel(row.provider, model)
       : String(d.error || "could not set default").slice(0, 120);
   }
 
@@ -2323,7 +2349,10 @@ window.onerror = function (msg, src, line, col) {
       }
       const b = document.createElement("button");
       b.className = "ms-row" + (r.model === cur ? " on" : "");
-      b.textContent = r.model + (r.model === cur ? "  ✓" : "");
+      const bare = (r.provider && r.model.startsWith(r.provider + "/"))
+        ? r.model.slice(r.provider.length + 1) : r.model;
+      b.textContent = bare + (r.model === cur ? "  ✓" : "");
+      b.title = fullModel(r.provider, r.model);
       b.addEventListener("click", () => chooseModel(r));
       el.msList.appendChild(b);
     });
@@ -2345,17 +2374,17 @@ window.onerror = function (msg, src, line, col) {
     const d = await res.json().catch(() => ({ error: res.statusText }));
     if (d.needs_confirm) {
       const why = String(d.reason || "This change needs confirmation.").slice(0, 200);
-      if (window.confirm(why + "\n\nSwitch to " + row.model + "?")) return chooseModel(row, d.confirm);
+      if (window.confirm(why + "\n\nSwitch to " + fullModel(row.provider, row.model) + "?")) return chooseModel(row, d.confirm);
       return;
     }
     if (!d.ok) {
       el.liveHint.textContent = String(d.error || "could not switch model").slice(0, 120);
       return;
     }
-    if (currentMeta) currentMeta.model = row.model;
-    setModelChip(row.model);
+    if (currentMeta) { currentMeta.model = row.model; currentMeta.provider = row.provider; }
+    setModelChip(row.model, row.provider);
     el.modelSheet.classList.add("hidden");
-    el.liveHint.textContent = "Model: " + row.model;
+    el.liveHint.textContent = "Model: " + fullModel(row.provider, row.model);
   }
 
   el.modelBtn.addEventListener("click", openModelSheet);
@@ -2465,7 +2494,7 @@ window.onerror = function (msg, src, line, col) {
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       currentMeta = d;
-      setModelChip(d.model || "");
+      setModelChip(d.model || "", d.provider || "");
       messages = d.messages || [];
       renderWindow = 80;                       // start at the tail; load earlier on demand
       renderStart = null;
