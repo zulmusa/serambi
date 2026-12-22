@@ -2637,9 +2637,10 @@ window.onerror = function (msg, src, line, col) {
         + (s.running ? '<span class="live-dot"></span><span class="live-txt">'
               + esc(busyShort(s)) + "</span>" : "")
         + badge + ws
+        + "<span>" + (s.count || 0) + " msgs</span>"
         + (age ? '<span class="age" title="Last active ' + esc(ageTitle(s.last_active || s.started_at))
               + '">' + esc(age) + "</span>" : "")
-        + "<span>" + (s.count || 0) + " msgs</span></span>";
+        + "</span>";
       d.addEventListener("click", () => openSession(s.id));
       return d;
     };
